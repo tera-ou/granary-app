@@ -50,11 +50,35 @@ HOMES = dict(zip(NAMES, ["gate", "gate", "granary", "granary", "tavern",
                          "granary", "tavern", "granary", "gate", "tavern"]))
 
 
+# (group, key, label, lowest, highest, default, step)
+SETTINGS = [
+    ("Gossip", "chatty", "Chattiness (x)", 0.0, 2.0, 1.0, 0.1),
+    ("Gossip", "exaggerate", "Chance a sum grows", 0.0, 1.0, 0.3, 0.05),
+    ("Gossip", "forget", "Daily forgetting", 0.0, 0.3, 0.08, 0.01),
+    ("Gossip", "share", "Certainty needed to pass it on", 0.1, 0.9, 0.35, 0.05),
+    ("Daily life", "routine", "Chance of being at their post", 0.0, 1.0, 0.7, 0.05),
+    ("Daily life", "market", "Days between market days", 2, 14, 7, 1),
+    ("Guard", "pressure", "Daily chance he targets a witness", 0.0, 1.0, 0.35, 0.05),
+    ("Guard", "threat", "Chance a threat works", 0.0, 1.0, 0.6, 0.05),
+    ("Guard", "cost", "Price of one payoff (silver)", 5, 50, 15, 5),
+    ("Guard", "corrupt", "Daily chance sergeant takes money", 0.0, 0.3, 0.04, 0.01),
+    ("Justice", "testify", "Chance a witness testifies when near", 0.0, 1.0, 0.5, 0.05),
+    ("Justice", "proof", "Testimonies needed to arrest", 1, 2, 2, 1),
+    ("Justice", "patience", "Days before the case is dropped", 3, 30, 12, 1),
+    ("Economy", "hoard", "Hoarding strength", 0.0, 2.0, 0.8, 0.1),
+    ("Economy", "anger", "Price that angers the public", 10.0, 20.0, 13.5, 0.5),
+    ("Economy", "stock", "Starting grain (sacks)", 100, 1000, 500, 50),
+    ("Economy", "theft", "Theft rate (x)", 0.0, 5.0, 1.0, 0.5),
+    ("Economy", "delivery", "Sacks delivered each market day", 0, 100, 0, 5),
+]
+P = {row[1]: row[5] for row in SETTINGS}
+
+
 def gossip(G, rng, day):
     # most days people are at their post; the sergeant patrols more
-    market = day % 7 == 0  # market day draws people to the tavern square
+    market = day % P["market"] == 0  # market day draws people to the tavern square
     places = {n: "tavern" if market and rng.random() < 0.6
-              else HOMES[n] if rng.random() < (0.4 if n == "sergeant" else 0.7)
+              else HOMES[n] if rng.random() < (0.4 if n == "sergeant" else P["routine"])
               else rng.choice(["tavern", "gate", "granary"]) for n in NAMES}
     G.graph["places"] = places
     messages = []  # collected first, so a rumor moves at most one hop a day
@@ -64,12 +88,12 @@ def gossip(G, rng, day):
         for listener in NAMES:
             if listener == speaker or places[listener] != places[speaker]:
                 continue
-            if rng.random() > G.nodes[speaker]["gossip"]:
+            if rng.random() > G.nodes[speaker]["gossip"] * P["chatty"]:
                 continue
             trust = G[listener][speaker]["trust"]["weight"]
             weight = d["weight"] * (1 - 0.4 * G.nodes[listener]["skeptic"]) * (0.7 + 0.3 * trust)
             amount = d["amount"]
-            if rng.random() < 0.3:  # mutation: the sum grows in the telling
+            if rng.random() < P["exaggerate"]:  # mutation: the sum grows in the telling
                 amount = round(amount * 1.5)
             hops = d["hops"] + 1
             via = d["via"] + ((speaker, listener, day, hops),)
@@ -91,7 +115,7 @@ def sleep(G):
 def price(G):
     """Townsfolk hoard when they doubt the guard, so grain gets dearer."""
     others = [n for n in NAMES if n != "guard"]
-    return BASE_PRICE * (1 + 0.8 * sum(suspicion(G, n, "guard") for n in others) / len(others))
+    return BASE_PRICE * (1 + P["hoard"] * sum(suspicion(G, n, "guard") for n in others) / len(others))
 
 
 class World:
@@ -102,7 +126,7 @@ class World:
         self.G = build(self.rng)
         self.G.graph["receipts"] = {}
         self.bribe, self.day, self.amount = bribe and amount > 0, 0, amount
-        self.case, self.opened, self.stock, self.cash = "none", 0, 500, 10 + amount
+        self.case, self.opened, self.stock, self.cash = "none", 0, P["stock"], 10 + amount
         self.testimony, self.silenced, self.events = set(), set(), []
 
     def step(self, on_day=None):
@@ -132,7 +156,7 @@ class World:
         """Sergeant and guard act on what they know; grain moves as a result."""
         G, rng, self.events = self.G, self.rng, []
         # dear grain makes people complain, so the sergeant acts on weaker suspicion
-        angry = price(G) * (1 + (500 - self.stock) / 500) >= 13.5
+        angry = price(G) * (1 + (P["stock"] - self.stock) / P["stock"]) >= P["anger"]
         if self.case == "none" and suspicion(G, "sergeant", "guard") >= (0.2 if angry else SHARE_AT):
             self.case, self.opened = "open", self.day
             self.log("sergeant", "INVESTIGATE", "The sergeant opens an investigation.")
@@ -140,36 +164,39 @@ class World:
             places = G.graph["places"]
             free = [w for w in ("clerk", "porter") if w not in self.silenced]
             for w in free:
-                if w not in self.testimony and places[w] == places["sergeant"] and rng.random() < 0.5:
+                if w not in self.testimony and places[w] == places["sergeant"] and rng.random() < P["testify"]:
                     self.testimony.add(w)
                     self.log(w, "TESTIFY", f"The {w} testifies.")
             targets = [w for w in free if w not in self.testimony]
-            if targets and rng.random() < 0.35:
+            if targets and rng.random() < P["pressure"]:
                 w = rng.choice(targets)
-                if self.cash >= 15 and rng.random() < 0.5:
-                    self.cash -= 15
+                if self.cash >= P["cost"] and rng.random() < 0.5:
+                    self.cash -= P["cost"]
                     self.silenced.add(w)
                     G.nodes[w]["gossip"] = 0
                     self.log("guard", "PAY_OFF", f"The guard pays the {w} to stay silent.")
-                elif rng.random() < 0.6:
+                elif rng.random() < P["threat"]:
                     self.silenced.add(w)
                     G.nodes[w]["gossip"] = 0
                     self.log("guard", "THREATEN", f"The guard threatens the {w}, who goes quiet.")
                 else:
                     self.testimony.add(w)
                     self.log("guard", "THREAT_FAILED", f"A threat backfires: the {w} goes to the sergeant.")
-            if len(self.testimony) >= 2:
+            if len(self.testimony) >= P["proof"]:
                 self.case = "arrested"
                 self.log("sergeant", "ARREST", "The guard is arrested.")
-            elif self.cash >= 15 and rng.random() < 0.04:
+            elif self.cash >= P["cost"] and rng.random() < P["corrupt"]:
                 self.case = "buried"
                 self.log("guard", "BURY", "The guard pays the sergeant. The case is buried.")
-            elif self.day - self.opened >= 12:
+            elif self.day - self.opened >= P["patience"]:
                 self.case = "dropped"
                 self.log("sergeant", "DROP", "Not enough proof. The case is dropped.")
         # sacks lost today depend on who is watching the granary
         lost = {"none": 4, "open": 1, "arrested": 0, "buried": 9, "dropped": 6}[self.case]
-        self.stock = max(0, self.stock - (lost if self.bribe else 0))
+        lost = round(lost * P["theft"]) if self.bribe else 0
+        if self.day % P["market"] == 0:
+            self.stock = min(P["stock"], self.stock + P["delivery"])
+        self.stock = max(0, self.stock - lost)
 
     def post_notice(self):
         """Guildmaster vouches for the guard; trusting listeners doubt less."""
@@ -267,7 +294,7 @@ function show(i){
   },1300)));
   if (f.tells.length) speak(f.tells[0][0]);
   else document.getElementById("talk").textContent = "Tap a villager to hear them.";
-  document.getElementById("head").textContent = `Day ${i+1}${(i+1)%7==0?" · MARKET DAY":""} · grain ${f.price.toFixed(2)} silver`;
+  document.getElementById("head").textContent = `Day ${i+1}${(i+1)%D.market==0?" · MARKET DAY":""} · grain ${f.price.toFixed(2)} silver`;
   document.getElementById("say").textContent = f.say;
 }
 function tick(){
@@ -301,7 +328,7 @@ def line(G, n):
 
 
 def cost(world):
-    return price(world.G) * (1 + (500 - world.stock) / 500)
+    return price(world.G) * (1 + (P["stock"] - world.stock) / P["stock"])
 
 
 def simulate(seed, days, notice_day, amount):
@@ -372,10 +399,21 @@ seed = int(st.number_input("Seed", min_value=0, value=7, step=1))
 days = st.slider("Days", 10, 60, 35)
 notice_day = st.slider("Guildmaster's notice on day (0 = never)", 0, days, 0)
 amount = st.slider("Your bribe (silver)", 0, 40, 20, step=10)
+with st.expander("⚙️ Advanced settings"):
+    if st.button("Reset to defaults"):
+        for row in SETTINGS:
+            st.session_state.pop("p_" + row[1], None)
+    group = None
+    for section, name, label, low, high, default, step in SETTINGS:
+        if section != group:
+            group = section
+            st.markdown(f"**{section}**")
+        P[name] = st.slider(label, low, high, default, step, key="p_" + name)
+DECAY, SHARE_AT = P["forget"], P["share"]
 frames = simulate(seed, days, notice_day, amount)
 st.subheader(f"Ending: {ending(frames)}")
-st.caption(f"Grain left in the granary: {frames[-1]['stock']} of 500 sacks")
-data = json.dumps({"names": NAMES, "icons": ICONS, "frames": frames})
+st.caption(f"Grain left in the granary: {frames[-1]['stock']} of {P['stock']} sacks")
+data = json.dumps({"market": P["market"], "names": NAMES, "icons": ICONS, "frames": frames})
 st.iframe(PAGE.replace("__DATA__", data), height=680)
 st.subheader("Grain price over time")
 st.line_chart({"price": [f["price"] for f in frames]})
@@ -393,7 +431,7 @@ st.subheader("Question a villager (AI)")
 who = st.selectbox("Villager", NAMES)
 day = st.slider("On day", 1, days, min(5, days))
 frame = frames[day - 1]
-key = f"chat-{seed}-{amount}-{notice_day}-{day}-{who}"
+key = f"chat-{seed}-{amount}-{notice_day}-{day}-{who}-{list(P.values())}"
 chat = st.session_state.setdefault(key, [])
 for message in chat:
     st.chat_message(message["role"]).write(message["content"])
