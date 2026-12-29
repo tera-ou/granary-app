@@ -46,8 +46,14 @@ def believe(G, holder, subject, weight, receipt_id, hops, amount, via):
                receipt=receipt_id, hops=hops, amount=amount, via=via)
 
 
+HOMES = dict(zip(NAMES, ["gate", "gate", "granary", "granary", "tavern",
+                         "granary", "tavern", "granary", "gate", "tavern"]))
+
+
 def gossip(G, rng, day):
-    places = {n: rng.choice(["tavern", "gate", "granary"]) for n in NAMES}
+    # most days people are at their post; the sergeant patrols more
+    places = {n: HOMES[n] if rng.random() < (0.4 if n == "sergeant" else 0.7)
+              else rng.choice(["tavern", "gate", "granary"]) for n in NAMES}
     G.graph["places"] = places
     messages = []  # collected first, so a rumor moves at most one hop a day
     for speaker, subject, kind, d in G.edges(keys=True, data=True):
@@ -94,7 +100,7 @@ class World:
         self.G = build(self.rng)
         self.G.graph["receipts"] = {}
         self.bribe, self.day, self.amount = bribe and amount > 0, 0, amount
-        self.case, self.opened, self.stock, self.cash = "none", 0, 500, 30
+        self.case, self.opened, self.stock, self.cash = "none", 0, 500, 10 + amount
         self.testimony, self.silenced, self.events = set(), set(), []
 
     def step(self, on_day=None):
@@ -103,7 +109,7 @@ class World:
             r = Receipt("r001", 2, "player", "BRIBE", self.amount)
             G.graph["receipts"][r.receipt_id] = r
             for witness in ("clerk", "porter"):
-                believe(G, witness, "guard", 0.9, r.receipt_id, 0, r.amount,
+                believe(G, witness, "guard", min(0.95, 0.5 + self.amount / 50), r.receipt_id, 0, r.amount,
                         (("player", witness, 2, 0),))
         gossip(G, self.rng, self.day)
         self.institutions()
