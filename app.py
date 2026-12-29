@@ -316,25 +316,28 @@ def ending(frames):
 
 
 st.title("Corrupt Granary")
-with st.expander("What is this? Start here", expanded=True):
+with st.expander("Why this exists, and why it matters", expanded=True):
     st.markdown("""
-You slip the town guard a bribe. Two people see it. **What happens next?**
+**Purpose**
 
-**The story**
-1. Day 2: the clerk and porter witness your bribe.
-2. Villagers who meet may gossip. The sum can grow as it is retold.
-3. Doubt makes people hoard, so grain gets more expensive.
-4. If the sergeant suspects enough, he investigates. The guard may pay off or threaten witnesses, or buy off the sergeant.
-5. Unless the guard is arrested, sacks can keep disappearing from the granary.
+To test whether a few simple rules can create a believable chain of consequences from one act of corruption. You bribe a guard, two people see it, and the village takes it from there. Every belief can be traced back to who said what.
 
-**Reading the village**
-- 💂 with a gold ring is the guard. The redder a face, the stronger the suspicion.
-- 💬 is gossip passing from one person to another.
-- Tap a villager to hear what they know. Press ⏸ or ▶ to pause or play.
+**What it shows in this model**
+- **Small acts travel.** A private bribe can raise the price of grain for everyone.
+- **Truth is not enough.** The bribe really happened, yet the guard may still escape.
+- **Witnesses matter.** Paying or threatening them can stall a case.
+- **Stories drift.** The claimed sum can grow with each retelling.
 
-**Try this:** set your bribe to 0, post the guildmaster's notice on day 6, or change the seed to get a different town.
+**Why it matters**
+- **For games:** characters could react to what they know, so choices have lasting effects.
+- **For learning:** it can start discussion about rumors, accountability and witness protection.
+- **For AI design:** rules decide what happens, while AI only gives characters a voice.
 
-*This is a toy model. Its rules and odds were chosen by hand. AI is used only to answer your questions, when a key is set up, and never decides what happens.*
+**Risks and limits**
+
+Tools like this could be used to rehearse how to spread rumors or pressure witnesses, and tidy results can look more certain than they are. This is a toy: the rules and odds were chosen by hand. It does not predict real people and should not guide real decisions.
+
+**How to watch:** gold ring = guard, redder = more suspicious, 💬 = gossip. Tap a villager to hear them.
 """)
 st.caption("Redder villagers suspect the gold-ringed guard more. 💬 is gossip. Suspicion drives up grain prices.")
 seed = int(st.number_input("Seed", min_value=0, value=7, step=1))
