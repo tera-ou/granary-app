@@ -123,3 +123,4 @@ class World:
 def run(seed=7, days=40, bribe=True, on_day=None):
     world = World(seed, bribe)
     return [world.step(on_day) for _ in range(days)]
+ 
