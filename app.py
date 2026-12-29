@@ -80,7 +80,17 @@ SETTINGS = [
     ("Economy", "theft", "Theft rate (x)", 0.0, 5.0, 1.0, 0.5),
     ("Economy", "delivery", "Sacks delivered each market day", 0, 100, 0, 5),
 ]
+SETTINGS += [
+    ("Your actions", "shield", "Chance protection stops a threat", 0.0, 1.0, 0.8, 0.05),
+    ("Your actions", "reward", "Testimony boost from a reward", 0.0, 0.5, 0.3, 0.05),
+    ("Your actions", "relief", "Sacks of grain you release", 0, 500, 150, 50),
+    ("Your actions", "proof_power", "How convincing your evidence is", 0.0, 1.0, 0.9, 0.05),
+    ("Your actions", "audit", "Chance an audit forces a case", 0.0, 1.0, 0.8, 0.05),
+    ("Your actions", "smear", "How much a smear weakens belief", 0.0, 1.0, 0.5, 0.05),
+]
 P = {row[1]: row[5] for row in SETTINGS}
+ACTIONS = ["Protect witnesses", "Reward testimony", "Show evidence to the sergeant",
+           "Demand an audit", "Release grain", "Smear the witnesses", "Pay off the sergeant"]
 
 
 def gossip(G, rng, day):
@@ -139,6 +149,7 @@ class World:
         self.bribe, self.day, self.amount = bribe and amount > 0, 0, amount
         self.case, self.opened, self.stock, self.cash = "none", 0, P["stock"], 10 + amount
         self.testimony, self.silenced, self.events = set(), set(), []
+        self.pending, self.guarded, self.boost = [], False, 0.0
 
     def step(self, on_day=None):
         G, self.day = self.G, self.day + 1
@@ -165,7 +176,7 @@ class World:
 
     def institutions(self):
         """Sergeant and guard act on what they know; grain moves as a result."""
-        G, rng, self.events = self.G, self.rng, []
+        G, rng, self.events, self.pending = self.G, self.rng, self.pending, []
         # dear grain makes people complain, so the sergeant acts on weaker suspicion
         angry = price(G) * (1 + (P["stock"] - self.stock) / P["stock"]) >= P["anger"]
         if self.case == "none" and suspicion(G, "sergeant", "guard") >= (0.2 if angry else SHARE_AT):
@@ -175,11 +186,12 @@ class World:
             places = G.graph["places"]
             free = [w for w in ("clerk", "porter") if w not in self.silenced]
             for w in free:
-                if w not in self.testimony and places[w] == places["sergeant"] and rng.random() < P["testify"]:
+                if w not in self.testimony and places[w] == places["sergeant"] and rng.random() < P["testify"] + self.boost:
                     self.testimony.add(w)
                     self.log(w, "TESTIFY", f"The {w} testifies.")
             targets = [w for w in free if w not in self.testimony]
-            if targets and rng.random() < P["pressure"]:
+            if (targets and rng.random() < P["pressure"]
+                    and not (self.guarded and rng.random() < P["shield"])):
                 w = rng.choice(targets)
                 if self.cash >= P["cost"] and rng.random() < 0.5:
                     self.cash -= P["cost"]
@@ -208,6 +220,31 @@ class World:
         if self.day % P["market"] == 0:
             self.stock = min(P["stock"], self.stock + P["delivery"])
         self.stock = max(0, self.stock - lost)
+
+    def act(self, name):
+        """One player action. It changes the town's state, never the outcome directly."""
+        if name == "Protect witnesses":
+            self.guarded = True
+        elif name == "Reward testimony":
+            self.boost = P["reward"]
+        elif name == "Release grain":
+            self.stock = min(P["stock"], self.stock + P["relief"])
+        elif name == "Show evidence to the sergeant":
+            believe(self.G, "sergeant", "guard", P["proof_power"], f"p{self.day:03}", 0,
+                    self.amount, (("player", "sergeant", self.day, 0),))
+            self.G.graph["receipts"][f"p{self.day:03}"] = Receipt(
+                f"p{self.day:03}", self.day, "player", "EVIDENCE", self.amount)
+        elif name == "Demand an audit":
+            if self.case == "none" and self.rng.random() < P["audit"]:
+                self.case, self.opened = "open", self.day + 1
+        elif name == "Smear the witnesses":
+            for _, _, kind, d in self.G.edges(keys=True, data=True):
+                if kind == "suspicion":
+                    d["weight"] *= 1 - P["smear"]
+        elif name == "Pay off the sergeant":
+            if self.case in ("none", "open"):
+                self.case = "buried"
+        self.pending.append(f"You act: {name.lower()}.")
 
     def post_notice(self):
         """Guildmaster vouches for the guard; trusting listeners doubt less."""
@@ -352,7 +389,7 @@ def cost(world):
     return price(world.G) * (1 + (P["stock"] - world.stock) / P["stock"])
 
 
-def simulate(seed, days, notice_day, amount):
+def simulate(seed, days, notice_day, amount, actions=()):
     world, frames = World(seed, amount=amount), []
 
     def snapshot(day, G):
@@ -386,6 +423,9 @@ def simulate(seed, days, notice_day, amount):
     for day in range(1, days + 1):
         if day == notice_day:
             world.post_notice()
+        for when, name in actions:
+            if when == day:
+                world.act(name)
         world.step(snapshot)
     return frames
 
@@ -436,12 +476,24 @@ with st.expander("⚙️ Advanced settings"):
         P[name] = st.slider(label, low, high, default, step, key="p_" + name)
 NAMES[:] = ALL_NAMES[:P["villagers"]]
 DECAY, SHARE_AT = P["forget"], P["share"]
-frames = simulate(seed, days, notice_day, amount)
+st.subheader("🎮 Your move")
+moves = st.session_state.setdefault("moves", [])
+choice = st.selectbox("Action", ACTIONS)
+when = st.slider("On day", 2, days, min(5, days))
+left, right = st.columns(2)
+if left.button("Do it"):
+    moves.append((when, choice))
+if right.button("Undo all"):
+    moves.clear()
+for d, name in moves:
+    st.write(f"Day {d}: {name}")
+actions = tuple(moves)
+frames = simulate(seed, days, notice_day, amount, actions)
 st.subheader(f"Ending: {ending(frames)}")
 st.caption(f"Grain left in the granary: {frames[-1]['stock']} of {P['stock']} sacks")
 data = json.dumps({"market": P["market"], "places": PLACES[:P["buildings"]], "names": NAMES, "icons": ICONS + ["🧑"] * len(EXTRA), "frames": frames})
 st.iframe(PAGE.replace("__DATA__", data), height=240 + int(1.05 * (180 * ((P["buildings"] + 1) // 2) + 20)))
-def forecast(start, runs=100):
+def forecast(start, actions, runs=100):
     """Freeze this town on a given day, then play out many possible futures."""
     world, peak = World(seed, amount=amount), 0
     def count(G):
@@ -449,6 +501,9 @@ def forecast(start, runs=100):
     def advance_one(town, day):
         if day == notice_day:
             town.post_notice()
+        for when, name in actions:
+            if when == day:
+                town.act(name)
         seen = []
         town.step(lambda _, G: seen.append(count(G)))
         return seen[0]
@@ -466,38 +521,31 @@ def forecast(start, runs=100):
     return results
 
 
-st.subheader("🔮 Predict this town")
-start = st.slider("Predict from day", 1, days - 1, min(5, days - 1))
-if st.button("Run 100 possible futures"):
-    results = forecast(start)
+st.subheader("🔮 Prediction")
+start = st.slider("Predict from day", 1, days - 1, 1)
 
+
+def summary(results):
     def share(test):
-        return f"{round(100 * sum(map(test, results)) / len(results))}%"
+        return round(100 * sum(map(test, results)) / len(results))
 
-    def spread(key, only=lambda r: True):
-        values = sorted(r[key] for r in results if only(r))
-        if not values:
-            return "never happens"
-        low, mid, high = (values[int(q * (len(values) - 1))] for q in (0.1, 0.5, 0.9))
-        return f"{mid:.0f} ({low:.0f} to {high:.0f})"
+    def middle(key):
+        return round(sorted(r[key] for r in results)[len(results) // 2])
 
-    tally = {}
-    for r in results:
-        tally[r["ending"]] = tally.get(r["ending"], 0) + 1
-    st.write(f"Most likely ending: **{max(tally, key=tally.get)}**")
-    st.bar_chart(tally, horizontal=True)
-    st.table([{"Prediction": name, "Result": value} for name, value in [
-        ("Investigation opens", share(lambda r: r["opened"] > 0)),
-        ("Guard is arrested", share(lambda r: r["ending"] == "Guard arrested")),
-        ("A witness is silenced", share(lambda r: r["silenced"] > 0)),
-        ("A witness testifies", share(lambda r: r["evidence"] > 0)),
-        ("Most villagers suspect him at some point", share(lambda r: r["peak"] > P["villagers"] / 2)),
-        ("Day the case opens", spread("opened", lambda r: r["opened"] > 0)),
-        ("Peak number of suspicious villagers", spread("peak")),
-        ("Grain left (sacks)", spread("grain")),
-        ("Grain price", spread("price")),
-    ]])
-    st.caption("Typical value, with the middle 80% of futures in brackets. Odds inside this model only.")
+    rows = {f"{name} %": share(lambda r: r["ending"] == name) for name in
+            ("Guard arrested", "Case bought off", "Case dropped", "Never investigated")}
+    rows.update({"Investigation opens %": share(lambda r: r["opened"] > 0),
+                 "A witness is silenced %": share(lambda r: r["silenced"] > 0),
+                 "Peak suspects": middle("peak"), "Grain left": middle("grain"),
+                 "Grain price": middle("price")})
+    return rows
+
+
+before = summary(forecast(start, ()))
+after = summary(forecast(start, actions)) if actions else before
+st.table([{"Prediction": k, "Without you": before[k], "With you": after[k],
+           "Change": f"{after[k] - before[k]:+d}"} for k in before])
+st.caption("100 possible futures each. Changes of a few points can be chance.")
 
 st.subheader("Trends")
 CHARTS = {"Suspicious villagers": "believers", "Testimonies": "evidence",
@@ -509,7 +557,7 @@ st.line_chart({shown: [f[CHARTS[shown]] for f in frames]})
 if st.button("Compare 200 towns with these choices"):
     tally = {}
     for other in range(200):
-        result = ending(simulate(other, days, notice_day, amount))
+        result = ending(simulate(other, days, notice_day, amount, actions))
         tally[result] = tally.get(result, 0) + 1
     st.bar_chart(tally, horizontal=True)
     st.write(tally)
@@ -519,7 +567,7 @@ st.subheader("Question a villager (AI)")
 who = st.selectbox("Villager", NAMES)
 day = st.slider("On day", 1, days, min(5, days))
 frame = frames[day - 1]
-key = f"chat-{seed}-{amount}-{notice_day}-{day}-{who}-{list(P.values())}"
+key = f"chat-{actions}-{seed}-{amount}-{notice_day}-{day}-{who}-{list(P.values())}"
 chat = st.session_state.setdefault(key, [])
 for message in chat:
     st.chat_message(message["role"]).write(message["content"])
