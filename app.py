@@ -316,6 +316,26 @@ def ending(frames):
 
 
 st.title("Corrupt Granary")
+with st.expander("What is this? Start here", expanded=True):
+    st.markdown("""
+You slip the town guard a bribe. Two people see it. **What happens next?**
+
+**The story**
+1. Day 2: the clerk and porter witness your bribe.
+2. Villagers who meet may gossip. The sum can grow as it is retold.
+3. Doubt makes people hoard, so grain gets more expensive.
+4. If the sergeant suspects enough, he investigates. The guard may pay off or threaten witnesses, or buy off the sergeant.
+5. Unless the guard is arrested, sacks can keep disappearing from the granary.
+
+**Reading the village**
+- 💂 with a gold ring is the guard. The redder a face, the stronger the suspicion.
+- 💬 is gossip passing from one person to another.
+- Tap a villager to hear what they know. Press ⏸ or ▶ to pause or play.
+
+**Try this:** set your bribe to 0, post the guildmaster's notice on day 6, or change the seed to get a different town.
+
+*This is a toy model. Its rules and odds were chosen by hand. AI is used only to answer your questions, when a key is set up, and never decides what happens.*
+""")
 st.caption("Redder villagers suspect the gold-ringed guard more. 💬 is gossip. Suspicion drives up grain prices.")
 seed = int(st.number_input("Seed", min_value=0, value=7, step=1))
 days = st.slider("Days", 10, 60, 35)
@@ -336,3 +356,50 @@ if st.button("Compare 200 towns with these choices"):
         tally[result] = tally.get(result, 0) + 1
     st.bar_chart(tally, horizontal=True)
     st.write(tally)
+
+st.divider()
+st.subheader("Question a villager (AI)")
+who = st.selectbox("Villager", NAMES)
+day = st.slider("On day", 1, days, min(5, days))
+frame = frames[day - 1]
+key = f"chat-{seed}-{amount}-{notice_day}-{day}-{who}"
+chat = st.session_state.setdefault(key, [])
+for message in chat:
+    st.chat_message(message["role"]).write(message["content"])
+
+question = st.chat_input(f"Ask the {who} something")
+if question:
+    st.chat_message("user").write(question)
+    used = st.session_state.get("used", 0)
+    if "ANTHROPIC_API_KEY" not in st.secrets:
+        st.info("Add ANTHROPIC_API_KEY in the app's Secrets to turn this on.")
+    elif used >= 20:
+        st.warning("Question limit reached for this session.")
+    else:
+        import anthropic
+
+        # Only this villager's own knowledge goes in; the reply never changes the game.
+        system = (
+            f"You are the {who} in a small grain-trading village. It is day {day}. "
+            f"What you know about the guard: {frame['lines'][who]} "
+            "Answer in character, in at most two short sentences. "
+            "Do not invent events, names or amounts. If you don't know, say so."
+        )
+        try:
+            client = anthropic.Anthropic(api_key=st.secrets["ANTHROPIC_API_KEY"])
+            reply = client.messages.create(
+                model="claude-haiku-5-5",
+                max_tokens=1000,
+                system=system,
+                messages=chat[-6:] + [{"role": "user", "content": question}],
+            )
+            answer = "".join(b.text for b in reply.content if b.type == "text").strip()
+            if answer:
+                chat += [{"role": "user", "content": question},
+                         {"role": "assistant", "content": answer}]
+                st.session_state["used"] = used + 1
+                st.chat_message("assistant").write(answer)
+            else:
+                st.warning("No answer came back. Try again.")
+        except anthropic.APIError as error:
+            st.error(f"The AI call failed: {error}")
