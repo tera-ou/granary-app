@@ -52,7 +52,9 @@ HOMES = dict(zip(NAMES, ["gate", "gate", "granary", "granary", "tavern",
 
 def gossip(G, rng, day):
     # most days people are at their post; the sergeant patrols more
-    places = {n: HOMES[n] if rng.random() < (0.4 if n == "sergeant" else 0.7)
+    market = day % 7 == 0  # market day draws people to the tavern square
+    places = {n: "tavern" if market and rng.random() < 0.6
+              else HOMES[n] if rng.random() < (0.4 if n == "sergeant" else 0.7)
               else rng.choice(["tavern", "gate", "granary"]) for n in NAMES}
     G.graph["places"] = places
     messages = []  # collected first, so a rumor moves at most one hop a day
@@ -129,7 +131,9 @@ class World:
     def institutions(self):
         """Sergeant and guard act on what they know; grain moves as a result."""
         G, rng, self.events = self.G, self.rng, []
-        if self.case == "none" and suspicion(G, "sergeant", "guard") >= SHARE_AT:
+        # dear grain makes people complain, so the sergeant acts on weaker suspicion
+        angry = price(G) * (1 + (500 - self.stock) / 500) >= 13.5
+        if self.case == "none" and suspicion(G, "sergeant", "guard") >= (0.2 if angry else SHARE_AT):
             self.case, self.opened = "open", self.day
             self.log("sergeant", "INVESTIGATE", "The sergeant opens an investigation.")
         elif self.case == "open":
@@ -172,6 +176,7 @@ class World:
         for u, v, kind, d in self.G.edges(keys=True, data=True):
             if kind == "suspicion" and v == "guard" and u != "guildmaster":
                 d["weight"] *= 1 - 0.5 * self.G[u]["guildmaster"]["trust"]["weight"]
+                d["disputed"] = True
         r = Receipt(f"n{self.day:03}", self.day, "guildmaster", "NOTICE", 0)
         self.G.graph["receipts"][r.receipt_id] = r
 
@@ -207,15 +212,27 @@ function el(tag, attrs, text, parent=map){
   if (text) e.textContent = text;
   return parent.appendChild(e);
 }
-for (const [name,[x,y,icon]] of Object.entries(spots)){
-  el("text",{x,y,"font-size":44,"text-anchor":"middle"},icon);
-  el("text",{x,y:y+16,"font-size":13,"font-weight":"bold","text-anchor":"middle"},name);
+function box(x,y,w,h,fill,extra={}){ return el("rect",{x,y,width:w,height:h,fill,...extra}); }
+function tree(x,y){ box(x-2,y,4,12,"#7a5230"); el("circle",{cx:x,cy:y-4,r:12,fill:"#4f8a3c"}); el("circle",{cx:x-5,cy:y-9,r:7,fill:"#66a34c"}); }
+[[30,40],[55,70],[355,50],[372,100],[30,160],[370,180],[200,350],[40,375],[360,375]].forEach(([x,y])=>tree(x,y));
+for (const [name,[x,y]] of Object.entries(spots)){
+  const wall = {granary:"#c98b52",tavern:"#e8d3a2",gate:"#a9a9a9"}[name];
+  box(x-34,y-28,68,34,wall,{stroke:"#5a4030"});
+  if (name=="gate") for (let i=0;i<4;i++) box(x-34+i*19,y-38,11,10,wall,{stroke:"#5a4030"});
+  else el("path",{d:`M${x-42} ${y-28}L${x} ${y-50}L${x+42} ${y-28}Z`,fill:name=="granary"?"#8b3a2b":"#5b6e8c"});
+  el("path",{d:`M${x-9} ${y+6}V${y-10}Q${x} ${y-22} ${x+9} ${y-10}V${y+6}Z`,fill:"#4a3222"});
+  if (name!="gate") [-24,14].forEach(dx=>box(x+dx,y-20,10,10,"#ffe9a0",{stroke:"#5a4030"}));
+  el("text",{x,y:y+18,"font-size":12,"font-weight":"bold","text-anchor":"middle"},name);
 }
+const coats = ["#2f4f8f","#2f4f8f","#777","#b8860b","#6a3d7a","#c96f3b","#8a2f2f","#5d6d3f","#4d7a3a","#555"];
 const people = {};
 D.names.forEach((n,i)=>{
   const g = el("g",{class:"p"});
-  const c = el("circle",{r:16,fill:"#fff",stroke:n=="guard"?"#b8860b":"#333","stroke-width":n=="guard"?4:1},"",g);
-  el("text",{y:6,"font-size":18,"text-anchor":"middle"},D.icons[i],g);
+  el("ellipse",{cy:17,rx:13,ry:3,fill:"#0003"},"",g);
+  el("path",{d:"M-11 17Q-11 -1 0 -1Q11 -1 11 17Z",fill:coats[i]},"",g);
+  const c = el("circle",{cy:-8,r:9,fill:"#fff",stroke:n=="guard"?"#ffd700":"#333","stroke-width":n=="guard"?3:1},"",g);
+  el("circle",{cx:-3,cy:-9,r:1.2,fill:"#222"},"",g); el("circle",{cx:3,cy:-9,r:1.2,fill:"#222"},"",g);
+  el("text",{x:11,y:6,"font-size":11},D.icons[i],g);
   el("text",{y:27,"font-size":9,"text-anchor":"middle"},n,g);
   g.onclick = ()=>{ playing = false; tick(); speak(n); };
   people[n] = {g,c};
@@ -226,7 +243,10 @@ slider.max = D.frames.length;
 function speak(n){
   document.getElementById("talk").textContent = `${D.icons[D.names.indexOf(n)]} ${n}: “${D.frames[now].lines[n]}”`;
 }
+const dusk = box(0,0,400,400,"#1b2350",{opacity:0,"pointer-events":"none",rx:16});
 function show(i){
+  map.appendChild(dusk);
+  dusk.animate([{opacity:0},{opacity:0,offset:.7},{opacity:.3}],{duration:3400,fill:"forwards"});
   now = i; slider.value = i+1;
   waits.forEach(clearTimeout); waits = [];
   map.querySelectorAll(".msg").forEach(e=>e.remove());
@@ -247,7 +267,7 @@ function show(i){
   },1300)));
   if (f.tells.length) speak(f.tells[0][0]);
   else document.getElementById("talk").textContent = "Tap a villager to hear them.";
-  document.getElementById("head").textContent = `Day ${i+1} · grain ${f.price.toFixed(2)} silver`;
+  document.getElementById("head").textContent = `Day ${i+1}${(i+1)%7==0?" · MARKET DAY":""} · grain ${f.price.toFixed(2)} silver`;
   document.getElementById("say").textContent = f.say;
 }
 function tick(){
@@ -275,6 +295,8 @@ def line(G, n):
         text = f"I saw it myself. {d['amount']} silver went into the guard's hand."
     else:
         text = f"The {d['via'][-1][0]} told me the guard took {d['amount']} silver."
+    if d.get("disputed"):
+        text += " The guildmaster denies it, though."
     return text if d["weight"] >= SHARE_AT else "Maybe it's nothing now, but... " + text
 
 
