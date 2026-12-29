@@ -89,21 +89,24 @@ def price(G):
 class World:
     """A town that can be advanced one day at a time."""
 
-    def __init__(self, seed=7, bribe=True):
+    def __init__(self, seed=7, bribe=True, amount=20):
         self.rng = random.Random(seed)
         self.G = build(self.rng)
         self.G.graph["receipts"] = {}
-        self.bribe, self.day = bribe, 0
+        self.bribe, self.day, self.amount = bribe and amount > 0, 0, amount
+        self.case, self.opened, self.stock, self.cash = "none", 0, 500, 30
+        self.testimony, self.silenced, self.events = set(), set(), []
 
     def step(self, on_day=None):
         G, self.day = self.G, self.day + 1
         if self.bribe and self.day == 2:
-            r = Receipt("r001", 2, "player", "BRIBE", 20)
+            r = Receipt("r001", 2, "player", "BRIBE", self.amount)
             G.graph["receipts"][r.receipt_id] = r
             for witness in ("clerk", "porter"):
                 believe(G, witness, "guard", 0.9, r.receipt_id, 0, r.amount,
                         (("player", witness, 2, 0),))
         gossip(G, self.rng, self.day)
+        self.institutions()
         beliefs = [d for _, _, k, d in G.edges(keys=True, data=True) if k == "suspicion"]
         row = (self.day, len(beliefs), max((d["hops"] for d in beliefs), default=0),
                max((d["amount"] for d in beliefs), default=0), price(G))
@@ -111,6 +114,52 @@ class World:
             on_day(self.day, G)
         sleep(G)
         return row
+
+    def log(self, actor, action, text):
+        rid = f"e{len(self.G.graph['receipts']):03}"
+        self.G.graph["receipts"][rid] = Receipt(rid, self.day, actor, action, 0)
+        self.events.append(text)
+
+    def institutions(self):
+        """Sergeant and guard act on what they know; grain moves as a result."""
+        G, rng, self.events = self.G, self.rng, []
+        if self.case == "none" and suspicion(G, "sergeant", "guard") >= SHARE_AT:
+            self.case, self.opened = "open", self.day
+            self.log("sergeant", "INVESTIGATE", "The sergeant opens an investigation.")
+        elif self.case == "open":
+            places = G.graph["places"]
+            free = [w for w in ("clerk", "porter") if w not in self.silenced]
+            for w in free:
+                if w not in self.testimony and places[w] == places["sergeant"] and rng.random() < 0.5:
+                    self.testimony.add(w)
+                    self.log(w, "TESTIFY", f"The {w} testifies.")
+            targets = [w for w in free if w not in self.testimony]
+            if targets and rng.random() < 0.35:
+                w = rng.choice(targets)
+                if self.cash >= 15 and rng.random() < 0.5:
+                    self.cash -= 15
+                    self.silenced.add(w)
+                    G.nodes[w]["gossip"] = 0
+                    self.log("guard", "PAY_OFF", f"The guard pays the {w} to stay silent.")
+                elif rng.random() < 0.6:
+                    self.silenced.add(w)
+                    G.nodes[w]["gossip"] = 0
+                    self.log("guard", "THREATEN", f"The guard threatens the {w}, who goes quiet.")
+                else:
+                    self.testimony.add(w)
+                    self.log("guard", "THREAT_FAILED", f"A threat backfires: the {w} goes to the sergeant.")
+            if len(self.testimony) >= 2:
+                self.case = "arrested"
+                self.log("sergeant", "ARREST", "The guard is arrested.")
+            elif self.cash >= 15 and rng.random() < 0.04:
+                self.case = "buried"
+                self.log("guard", "BURY", "The guard pays the sergeant. The case is buried.")
+            elif self.day - self.opened >= 12:
+                self.case = "dropped"
+                self.log("sergeant", "DROP", "Not enough proof. The case is dropped.")
+        # sacks lost today depend on who is watching the granary
+        lost = {"none": 4, "open": 1, "arrested": 0, "buried": 9, "dropped": 6}[self.case]
+        self.stock = max(0, self.stock - (lost if self.bribe else 0))
 
     def post_notice(self):
         """Guildmaster vouches for the guard; trusting listeners doubt less."""
@@ -223,8 +272,12 @@ def line(G, n):
     return text if d["weight"] >= SHARE_AT else "Maybe it's nothing now, but... " + text
 
 
-def simulate(seed, days, notice_day):
-    world, frames = World(seed), []
+def cost(world):
+    return price(world.G) * (1 + (500 - world.stock) / 500)
+
+
+def simulate(seed, days, notice_day, amount):
+    world, frames = World(seed, amount=amount), []
 
     def snapshot(day, G):
         heat, tells = {}, []
@@ -234,9 +287,11 @@ def simulate(seed, days, notice_day):
                 teller, listener, told, _ = d["via"][-1]
                 if told == day and teller != "player":
                     tells.append((teller, listener))
-        if day == notice_day:
+        if world.events:
+            say = " ".join(world.events)
+        elif day == notice_day:
             say = "The guildmaster vouches for the guard. Some doubts ease."
-        elif day == 2:
+        elif day == 2 and amount:
             say = "You bribe the guard. The clerk and the porter see it."
         elif tells:
             say = "Gossip: " + ", ".join(f"{a} tells {b}" for a, b in tells)
@@ -245,7 +300,7 @@ def simulate(seed, days, notice_day):
         else:
             say = "All quiet in the village."
         frames.append({"places": G.graph["places"], "heat": heat, "tells": tells,
-                       "say": say, "price": price(G),
+                       "say": say, "price": cost(world), "stock": world.stock, "case": world.case,
                        "lines": {n: line(G, n) for n in NAMES}})
 
     for day in range(1, days + 1):
@@ -255,13 +310,29 @@ def simulate(seed, days, notice_day):
     return frames
 
 
+def ending(frames):
+    return {"none": "Never investigated", "open": "Still investigating", "arrested": "Guard arrested",
+            "buried": "Case bought off", "dropped": "Case dropped"}[frames[-1]["case"]]
+
+
 st.title("Corrupt Granary")
 st.caption("Redder villagers suspect the gold-ringed guard more. 💬 is gossip. Suspicion drives up grain prices.")
 seed = int(st.number_input("Seed", min_value=0, value=7, step=1))
 days = st.slider("Days", 10, 60, 35)
 notice_day = st.slider("Guildmaster's notice on day (0 = never)", 0, days, 0)
-frames = simulate(seed, days, notice_day)
+amount = st.slider("Your bribe (silver)", 0, 40, 20, step=10)
+frames = simulate(seed, days, notice_day, amount)
+st.subheader(f"Ending: {ending(frames)}")
+st.caption(f"Grain left in the granary: {frames[-1]['stock']} of 500 sacks")
 data = json.dumps({"names": NAMES, "icons": ICONS, "frames": frames})
 st.iframe(PAGE.replace("__DATA__", data), height=680)
 st.subheader("Grain price over time")
 st.line_chart({"price": [f["price"] for f in frames]})
+
+if st.button("Compare 200 towns with these choices"):
+    tally = {}
+    for other in range(200):
+        result = ending(simulate(other, days, notice_day, amount))
+        tally[result] = tally.get(result, 0) + 1
+    st.bar_chart(tally, horizontal=True)
+    st.write(tally)
