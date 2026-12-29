@@ -374,12 +374,12 @@ question = st.chat_input(f"Ask the {who} something")
 if question:
     st.chat_message("user").write(question)
     used = st.session_state.get("used", 0)
-    if "ANTHROPIC_API_KEY" not in st.secrets:
-        st.info("Add ANTHROPIC_API_KEY in the app's Secrets to turn this on.")
+    if "GROQ_API_KEY" not in st.secrets:
+        st.info("Add GROQ_API_KEY in the app's Secrets to turn this on.")
     elif used >= 20:
         st.warning("Question limit reached for this session.")
     else:
-        import anthropic
+        import requests
 
         # Only this villager's own knowledge goes in; the reply never changes the game.
         system = (
@@ -389,20 +389,29 @@ if question:
             "Do not invent events, names or amounts. If you don't know, say so."
         )
         try:
-            client = anthropic.Anthropic(api_key=st.secrets["ANTHROPIC_API_KEY"])
-            reply = client.messages.create(
-                model="claude-haiku-5-5",
-                max_tokens=1000,
-                system=system,
-                messages=chat[-6:] + [{"role": "user", "content": question}],
+            reply = requests.post(
+                "https://api.groq.com/openai/v1/chat/completions",
+                headers={"Authorization": f"Bearer {st.secrets['GROQ_API_KEY']}"},
+                json={
+                    "model": "openai/gpt-oss-20b",
+                    "reasoning_effort": "low",
+                    "max_completion_tokens": 1000,
+                    "messages": [{"role": "system", "content": system}] + chat[-6:]
+                                + [{"role": "user", "content": question}],
+                },
+                timeout=30,
             )
-            answer = "".join(b.text for b in reply.content if b.type == "text").strip()
-            if answer:
-                chat += [{"role": "user", "content": question},
-                         {"role": "assistant", "content": answer}]
-                st.session_state["used"] = used + 1
-                st.chat_message("assistant").write(answer)
+            if reply.status_code == 429:
+                st.warning("The free limit is used up for now. Try again later.")
             else:
-                st.warning("No answer came back. Try again.")
-        except anthropic.APIError as error:
+                reply.raise_for_status()
+                answer = (reply.json()["choices"][0]["message"]["content"] or "").strip()
+                if answer:
+                    chat += [{"role": "user", "content": question},
+                             {"role": "assistant", "content": answer}]
+                    st.session_state["used"] = used + 1
+                    st.chat_message("assistant").write(answer)
+                else:
+                    st.warning("No answer came back. Try again.")
+        except requests.RequestException as error:
             st.error(f"The AI call failed: {error}")
