@@ -47,6 +47,7 @@ def believe(G, holder, subject, weight, receipt_id, hops, amount, via):
 
 def gossip(G, rng, day):
     places = {n: rng.choice(["tavern", "gate", "granary"]) for n in NAMES}
+    G.graph["places"] = places
     messages = []  # collected first, so a rumor moves at most one hop a day
     for speaker, subject, kind, d in G.edges(keys=True, data=True):
         if kind != "suspicion" or d["weight"] < SHARE_AT:
@@ -84,23 +85,41 @@ def price(G):
     return BASE_PRICE * (1 + 0.8 * sum(suspicion(G, n, "guard") for n in others) / len(others))
 
 
-def run(seed=7, days=40, bribe=True, on_day=None):
-    rng = random.Random(seed)
-    G = build(rng)
-    ledger = G.graph["receipts"] = {}
-    history = []
-    for day in range(1, days + 1):
-        if bribe and day == 2:
-            r = Receipt("r001", day, "player", "BRIBE", 20)
-            ledger[r.receipt_id] = r
+class World:
+    """A town that can be advanced one day at a time."""
+
+    def __init__(self, seed=7, bribe=True):
+        self.rng = random.Random(seed)
+        self.G = build(self.rng)
+        self.G.graph["receipts"] = {}
+        self.bribe, self.day = bribe, 0
+
+    def step(self, on_day=None):
+        G, self.day = self.G, self.day + 1
+        if self.bribe and self.day == 2:
+            r = Receipt("r001", 2, "player", "BRIBE", 20)
+            G.graph["receipts"][r.receipt_id] = r
             for witness in ("clerk", "porter"):
                 believe(G, witness, "guard", 0.9, r.receipt_id, 0, r.amount,
-                        (("player", witness, day, 0),))
-        gossip(G, rng, day)
+                        (("player", witness, 2, 0),))
+        gossip(G, self.rng, self.day)
         beliefs = [d for _, _, k, d in G.edges(keys=True, data=True) if k == "suspicion"]
-        history.append((day, len(beliefs), max((d["hops"] for d in beliefs), default=0),
-                        max((d["amount"] for d in beliefs), default=0), price(G)))
+        row = (self.day, len(beliefs), max((d["hops"] for d in beliefs), default=0),
+               max((d["amount"] for d in beliefs), default=0), price(G))
         if on_day:
-            on_day(day, G)
+            on_day(self.day, G)
         sleep(G)
-    return history
+        return row
+
+    def post_notice(self):
+        """Guildmaster vouches for the guard; trusting listeners doubt less."""
+        for u, v, kind, d in self.G.edges(keys=True, data=True):
+            if kind == "suspicion" and v == "guard" and u != "guildmaster":
+                d["weight"] *= 1 - 0.5 * self.G[u]["guildmaster"]["trust"]["weight"]
+        r = Receipt(f"n{self.day:03}", self.day, "guildmaster", "NOTICE", 0)
+        self.G.graph["receipts"][r.receipt_id] = r
+
+
+def run(seed=7, days=40, bribe=True, on_day=None):
+    world = World(seed, bribe)
+    return [world.step(on_day) for _ in range(days)]
