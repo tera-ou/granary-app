@@ -54,12 +54,13 @@ HOMES = dict(zip(NAMES, ["gate", "gate", "granary", "granary", "tavern",
 EXTRA = ("miller priest fisher smith weaver carter butcher tanner potter shepherd "
          "cooper mason brewer herbalist beggar scribe tailor cobbler chandler midwife").split()
 ALL_NAMES = NAMES + EXTRA
-PLACES = ["tavern", "gate", "granary", "mill", "market", "chapel"]
+PLACES = ["tavern", "gate", "granary", "mill", "market", "chapel",
+          "smithy", "bakery", "docks", "barracks"]
 
 # (group, key, label, lowest, highest, default, step)
 SETTINGS = [
-    ("Town", "villagers", "Villagers", 10, 30, 10, 1),
-    ("Town", "buildings", "Buildings", 3, 6, 3, 1),
+    ("Town", "villagers", "Villagers", 10, 30, 24, 1),
+    ("Town", "buildings", "Buildings", 3, 10, 8, 1),
     ("Gossip", "chatty", "Chattiness (x)", 0.0, 2.0, 1.0, 0.1),
     ("Gossip", "exaggerate", "Chance a sum grows", 0.0, 1.0, 0.3, 0.05),
     ("Gossip", "forget", "Daily forgetting", 0.0, 0.3, 0.08, 0.01),
@@ -241,8 +242,8 @@ button{font-size:18px;padding:6px 16px}
 <script>
 const D = __DATA__, NS = "http://www.w3.org/2000/svg", map = document.getElementById("map");
 const spots = {};
-D.places.forEach((p,i)=>spots[p] = [100+200*(i%2), 55+205*Math.floor(i/2), ""]);
-const H = 205*Math.ceil(D.places.length/2)+10;
+D.places.forEach((p,i)=>spots[p] = [100+200*(i%2), 70+180*Math.floor(i/2), ""]);
+const H = 180*Math.ceil(D.places.length/2)+20;
 map.setAttribute("viewBox", `0 0 400 ${H}`);
 function el(tag, attrs, text, parent=map){
   const e = document.createElementNS(NS, tag);
@@ -257,7 +258,7 @@ box(188,20,24,H-40,"#d9b97c");
 D.places.forEach((p,i)=>box(100,spots[p][1]-4,200,12,"#d9b97c"));
 for (let y=30;y<H;y+=95){ tree(16,y); tree(384,y+40); tree(200,y+55); }
 for (const [name,[x,y]] of Object.entries(spots)){
-  const wall = {granary:"#c98b52",tavern:"#e8d3a2",gate:"#a9a9a9",mill:"#d8c4a8",market:"#e6b15c",chapel:"#eee8dc"}[name];
+  const wall = {granary:"#c98b52",tavern:"#e8d3a2",gate:"#a9a9a9",mill:"#d8c4a8",market:"#e6b15c",chapel:"#eee8dc",smithy:"#8d8d8d",bakery:"#f0c987",docks:"#9bb7c9",barracks:"#a7a17a"}[name];
   box(x-34,y-28,68,34,wall,{stroke:"#5a4030"});
   if (name=="gate") for (let i=0;i<4;i++) box(x-34+i*19,y-38,11,10,wall,{stroke:"#5a4030"});
   else el("path",{d:`M${x-42} ${y-28}L${x} ${y-50}L${x+42} ${y-28}Z`,fill:name=="granary"?"#8b3a2b":"#5b6e8c"});
@@ -265,6 +266,9 @@ for (const [name,[x,y]] of Object.entries(spots)){
   if (name!="gate") [-24,14].forEach(dx=>box(x+dx,y-20,10,10,"#ffe9a0",{stroke:"#5a4030"}));
   if (name=="mill") ["M-20 -20L20 20","M20 -20L-20 20"].forEach(d=>el("path",{d,stroke:"#5a4030","stroke-width":4,transform:`translate(${x} ${y-38})`}));
   if (name=="chapel") el("path",{d:`M${x} ${y-66}V${y-46}M${x-7} ${y-60}H${x+7}`,stroke:"#5a4030","stroke-width":3});
+  if (name=="smithy"||name=="bakery") box(x+18,y-56,9,18,"#6b4f3f");
+  if (name=="docks") box(x-50,y+4,100,6,"#4a90c2");
+  if (name=="barracks") el("path",{d:`M${x} ${y-50}V${y-68}h16v9h-16`,fill:"#c0392b",stroke:"#5a4030"});
   if (name=="market") for (let i=0;i<6;i++) box(x-42+i*14,y-32,14,9,i%2?"#fff":"#c0392b");
   el("text",{x,y:y+18,"font-size":12,"font-weight":"bold","text-anchor":"middle"},name);
 }
@@ -298,7 +302,7 @@ function show(i){
   D.names.forEach(n=>{
     const s = f.places[n], k = count[s] = (count[s]||0), [x,y] = spots[s];
     count[s]++;
-    at[n] = [x-75+30*(k%6), y+40+32*Math.floor(k/6)];
+    at[n] = [x-75+30*(k%6), y+38+29*Math.floor(k/6)];
     people[n].g.style.transform = `translate(${at[n][0]}px,${at[n][1]}px)`;
     const fade = Math.round(255*(1-(f.heat[n]||0)));
     people[n].c.style.fill = `rgb(255,${fade},${fade})`;
@@ -311,7 +315,7 @@ function show(i){
   },1300)));
   if (f.tells.length) speak(f.tells[0][0]);
   else document.getElementById("talk").textContent = "Tap a villager to hear them.";
-  document.getElementById("head").textContent = `Day ${i+1}${(i+1)%D.market==0?" · MARKET DAY":""} · grain ${f.price.toFixed(2)} silver`;
+  document.getElementById("head").textContent = `Day ${i+1}${(i+1)%D.market==0?" · MARKET DAY":""} · ${f.believers} suspect the guard · case ${f.case=="none"?"not opened":f.case}`;
   document.getElementById("say").textContent = f.say;
 }
 function tick(){
@@ -373,6 +377,10 @@ def simulate(seed, days, notice_day, amount):
             say = "All quiet in the village."
         frames.append({"places": G.graph["places"], "heat": heat, "tells": tells,
                        "say": say, "price": cost(world), "stock": world.stock, "case": world.case,
+                       "believers": len(heat), "evidence": len(world.testimony),
+                       "silenced": len(world.silenced), "opened": world.opened,
+                       "claim": max((d["amount"] for _, _, k, d in G.edges(keys=True, data=True)
+                                     if k == "suspicion"), default=0),
                        "lines": {n: line(G, n) for n in NAMES}})
 
     for day in range(1, days + 1):
@@ -432,40 +440,71 @@ frames = simulate(seed, days, notice_day, amount)
 st.subheader(f"Ending: {ending(frames)}")
 st.caption(f"Grain left in the granary: {frames[-1]['stock']} of {P['stock']} sacks")
 data = json.dumps({"market": P["market"], "places": PLACES[:P["buildings"]], "names": NAMES, "icons": ICONS + ["🧑"] * len(EXTRA), "frames": frames})
-st.iframe(PAGE.replace("__DATA__", data), height=240 + int(1.05 * (205 * ((P["buildings"] + 1) // 2) + 10)))
+st.iframe(PAGE.replace("__DATA__", data), height=240 + int(1.05 * (180 * ((P["buildings"] + 1) // 2) + 20)))
 def forecast(start, runs=100):
     """Freeze this town on a given day, then play out many possible futures."""
-    world = World(seed, amount=amount)
-    for day in range(1, start + 1):
+    world, peak = World(seed, amount=amount), 0
+    def count(G):
+        return len({u for u, _, k in G.edges(keys=True) if k == "suspicion"})
+    def advance_one(town, day):
         if day == notice_day:
-            world.post_notice()
-        world.step()
-    tally, prices = {}, []
+            town.post_notice()
+        seen = []
+        town.step(lambda _, G: seen.append(count(G)))
+        return seen[0]
+    for day in range(1, start + 1):
+        peak = max(peak, advance_one(world, day))
+    results = []
     for k in range(runs):
-        future = copy.deepcopy(world)
-        future.rng = random.Random(1000 + k)
+        town, high = copy.deepcopy(world), peak
+        town.rng = random.Random(1000 + k)
         for day in range(start + 1, days + 1):
-            if day == notice_day:
-                future.post_notice()
-            future.step()
-        result = ending([{"case": future.case}])
-        tally[result] = tally.get(result, 0) + 1
-        prices.append(cost(future))
-    return tally, sorted(prices)
+            high = max(high, advance_one(town, day))
+        results.append({"ending": ending([{"case": town.case}]), "opened": town.opened,
+                        "silenced": len(town.silenced), "evidence": len(town.testimony),
+                        "peak": high, "grain": town.stock, "price": cost(town)})
+    return results
 
 
 st.subheader("🔮 Predict this town")
 start = st.slider("Predict from day", 1, days - 1, min(5, days - 1))
 if st.button("Run 100 possible futures"):
-    tally, prices = forecast(start)
-    best = max(tally, key=tally.get)
-    st.write(f"Most likely ending: **{best}** ({tally[best]} of 100). "
-             f"Grain price on day {days}: usually {prices[10]:.2f} to {prices[89]:.2f}.")
-    st.bar_chart(tally, horizontal=True)
-    st.caption("These are odds inside this model, not predictions about real people.")
+    results = forecast(start)
 
-st.subheader("Grain price over time")
-st.line_chart({"price": [f["price"] for f in frames]})
+    def share(test):
+        return f"{round(100 * sum(map(test, results)) / len(results))}%"
+
+    def spread(key, only=lambda r: True):
+        values = sorted(r[key] for r in results if only(r))
+        if not values:
+            return "never happens"
+        low, mid, high = (values[int(q * (len(values) - 1))] for q in (0.1, 0.5, 0.9))
+        return f"{mid:.0f} ({low:.0f} to {high:.0f})"
+
+    tally = {}
+    for r in results:
+        tally[r["ending"]] = tally.get(r["ending"], 0) + 1
+    st.write(f"Most likely ending: **{max(tally, key=tally.get)}**")
+    st.bar_chart(tally, horizontal=True)
+    st.table([{"Prediction": name, "Result": value} for name, value in [
+        ("Investigation opens", share(lambda r: r["opened"] > 0)),
+        ("Guard is arrested", share(lambda r: r["ending"] == "Guard arrested")),
+        ("A witness is silenced", share(lambda r: r["silenced"] > 0)),
+        ("A witness testifies", share(lambda r: r["evidence"] > 0)),
+        ("Most villagers suspect him at some point", share(lambda r: r["peak"] > P["villagers"] / 2)),
+        ("Day the case opens", spread("opened", lambda r: r["opened"] > 0)),
+        ("Peak number of suspicious villagers", spread("peak")),
+        ("Grain left (sacks)", spread("grain")),
+        ("Grain price", spread("price")),
+    ]])
+    st.caption("Typical value, with the middle 80% of futures in brackets. Odds inside this model only.")
+
+st.subheader("Trends")
+CHARTS = {"Suspicious villagers": "believers", "Testimonies": "evidence",
+          "Silenced witnesses": "silenced", "Largest claimed bribe": "claim",
+          "Grain left": "stock", "Grain price": "price"}
+shown = st.selectbox("Show", list(CHARTS))
+st.line_chart({shown: [f[CHARTS[shown]] for f in frames]})
 
 if st.button("Compare 200 towns with these choices"):
     tally = {}
