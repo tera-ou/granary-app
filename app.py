@@ -1,5 +1,5 @@
+import json
 import random
-import time
 from dataclasses import dataclass
 
 import networkx as nx
@@ -126,59 +126,142 @@ def run(seed=7, days=40, bribe=True, on_day=None):
     return [world.step(on_day) for _ in range(days)]
 
 
-ICONS = dict(zip(NAMES, ["💂", "🎖️", "📜", "💰", "🗡️", "🥖", "🍺", "📦", "🌾", "👵"]))
-SPOTS = {"granary": (200, 40, "🏚️"), "tavern": (100, 230, "🏠"), "gate": (300, 230, "🏰")}
+ICONS = ["💂", "🎖️", "📜", "💰", "🗡️", "🥖", "🍺", "📦", "🌾", "👵"]
+
+PAGE = """<style>
+body{margin:0;font-family:sans-serif;background:#fff;color:#222;text-align:center}
+svg{width:100%;max-width:420px}
+.p{transition:transform 1.2s ease-in-out} .p circle{transition:fill .8s 1.2s}
+#say{min-height:58px;font-size:15px;padding:4px 8px} #talk{min-height:48px;margin:4px 10px;padding:8px;border:2px solid #333;border-radius:14px;font-size:15px}
+.p{cursor:pointer}
+button{font-size:18px;padding:6px 16px}
+</style>
+<div><b id="head"></b></div><div id="say"></div>
+<div id="talk">Tap a villager to hear them.</div>
+<svg id="map" viewBox="0 0 400 400">
+<rect width="400" height="400" rx="16" fill="#a8d08d"/>
+<path d="M200 80L90 260H310Z" fill="none" stroke="#d9b97c" stroke-width="18" stroke-linejoin="round"/>
+</svg>
+<div><button id="play">⏸</button> <input id="day" type="range" min="1" style="width:65%"></div>
+<script>
+const D = __DATA__, NS = "http://www.w3.org/2000/svg", map = document.getElementById("map");
+const spots = {granary:[200,42,"🏚️"], tavern:[95,232,"🏠"], gate:[305,232,"🏰"]};
+function el(tag, attrs, text, parent=map){
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (text) e.textContent = text;
+  return parent.appendChild(e);
+}
+for (const [name,[x,y,icon]] of Object.entries(spots)){
+  el("text",{x,y,"font-size":44,"text-anchor":"middle"},icon);
+  el("text",{x,y:y+16,"font-size":13,"font-weight":"bold","text-anchor":"middle"},name);
+}
+const people = {};
+D.names.forEach((n,i)=>{
+  const g = el("g",{class:"p"});
+  const c = el("circle",{r:16,fill:"#fff",stroke:n=="guard"?"#b8860b":"#333","stroke-width":n=="guard"?4:1},"",g);
+  el("text",{y:6,"font-size":18,"text-anchor":"middle"},D.icons[i],g);
+  el("text",{y:27,"font-size":9,"text-anchor":"middle"},n,g);
+  g.onclick = ()=>{ playing = false; tick(); speak(n); };
+  people[n] = {g,c};
+});
+let now = 0, playing = true, timer, waits = [];
+const slider = document.getElementById("day"), button = document.getElementById("play");
+slider.max = D.frames.length;
+function speak(n){
+  document.getElementById("talk").textContent = `${D.icons[D.names.indexOf(n)]} ${n}: “${D.frames[now].lines[n]}”`;
+}
+function show(i){
+  now = i; slider.value = i+1;
+  waits.forEach(clearTimeout); waits = [];
+  map.querySelectorAll(".msg").forEach(e=>e.remove());
+  const f = D.frames[i], at = {}, count = {};
+  D.names.forEach(n=>{
+    const s = f.places[n], k = count[s] = (count[s]||0), [x,y] = spots[s];
+    count[s]++;
+    at[n] = [x-66+44*(k%4), y+42+44*Math.floor(k/4)];
+    people[n].g.style.transform = `translate(${at[n][0]}px,${at[n][1]}px)`;
+    const fade = Math.round(255*(1-(f.heat[n]||0)));
+    people[n].c.style.fill = `rgb(255,${fade},${fade})`;
+  });
+  f.tells.forEach(([a,b])=>waits.push(setTimeout(()=>{
+    const m = el("text",{class:"msg","font-size":20,"text-anchor":"middle"},"💬");
+    const from = at[a]||at[b], to = at[b];
+    m.animate([{transform:`translate(${from[0]}px,${from[1]-16}px)`},
+               {transform:`translate(${to[0]}px,${to[1]-16}px)`}],{duration:1100,fill:"forwards",easing:"ease-in-out"});
+  },1300)));
+  if (f.tells.length) speak(f.tells[0][0]);
+  else document.getElementById("talk").textContent = "Tap a villager to hear them.";
+  document.getElementById("head").textContent = `Day ${i+1} · grain ${f.price.toFixed(2)} silver`;
+  document.getElementById("say").textContent = f.say;
+}
+function tick(){
+  clearInterval(timer);
+  button.textContent = playing ? "⏸" : "▶";
+  if (playing) timer = setInterval(()=>{
+    if (now < D.frames.length-1) show(now+1); else { playing = false; tick(); }
+  }, 3500);
+}
+button.onclick = ()=>{ if (!playing && now == D.frames.length-1) show(0); playing = !playing; tick(); };
+slider.oninput = ()=>{ playing = false; tick(); show(slider.value-1); };
+show(0); tick();
+</script>"""
 
 
-def village(G):
-    places = G.graph.get("places", {n: list(SPOTS)[i % 3] for i, n in enumerate(NAMES)})
-    svg = ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400" width="400" height="400">',
-           '<rect width="400" height="400" rx="16" fill="#8fbc6f"/>',
-           '<path d="M200 80 L100 260 L300 260 Z" fill="none" stroke="#c9a66b" stroke-width="18" stroke-linejoin="round"/>']
-    for spot, (x, y, icon) in SPOTS.items():
-        svg.append(f'<text x="{x}" y="{y}" font-size="42" text-anchor="middle">{icon}</text>'
-                   f'<text x="{x}" y="{y + 16}" font-size="13" font-weight="bold" text-anchor="middle">{spot}</text>')
-        for i, name in enumerate([n for n in NAMES if places[n] == spot]):
-            px, py = x - 66 + 44 * (i % 4), y + 40 + 46 * (i // 4)
-            data = G.get_edge_data(name, "guard", key="suspicion")
-            fade = int(255 * (1 - (data["weight"] if data else 0)))
-            svg.append(f'<circle cx="{px}" cy="{py}" r="15" fill="rgb(255,{fade},{fade})" stroke="#333"/>'
-                       f'<text x="{px}" y="{py + 6}" font-size="17" text-anchor="middle">{ICONS[name]}</text>'
-                       f'<text x="{px}" y="{py + 26}" font-size="9" text-anchor="middle">{name}</text>')
-    return "".join(svg) + "</svg>"
+def line(G, n):
+    """What a villager says, built only from what they know."""
+    if n == "guard":
+        doubted = any(k == "suspicion" for _, _, k in G.edges(keys=True))
+        return "Why is everyone looking at me?" if doubted else "All quiet at my post."
+    d = G.get_edge_data(n, "guard", key="suspicion")
+    if not d:
+        return "That old story? I've let it go." if G.nodes[n]["heard"] else "Nothing to report."
+    if d["hops"] == 0:
+        text = f"I saw it myself. {d['amount']} silver went into the guard's hand."
+    else:
+        text = f"The {d['via'][-1][0]} told me the guard took {d['amount']} silver."
+    return text if d["weight"] >= SHARE_AT else "Maybe it's nothing now, but... " + text
 
 
-def reset():
-    st.session_state.world = World(seed=int(st.session_state.seed))
-    st.session_state.prices = []
-    st.session_state.playing = False
+def simulate(seed, days, notice_day):
+    world, frames = World(seed), []
 
+    def snapshot(day, G):
+        heat, tells = {}, []
+        for u, v, kind, d in G.edges(keys=True, data=True):
+            if kind == "suspicion":
+                heat[u] = d["weight"]
+                teller, listener, told, _ = d["via"][-1]
+                if told == day and teller != "player":
+                    tells.append((teller, listener))
+        if day == notice_day:
+            say = "The guildmaster vouches for the guard. Some doubts ease."
+        elif day == 2:
+            say = "You bribe the guard. The clerk and the porter see it."
+        elif tells:
+            say = "Gossip: " + ", ".join(f"{a} tells {b}" for a, b in tells)
+        elif heat:
+            say = "No new believers. Old suspicions slowly fade."
+        else:
+            say = "All quiet in the village."
+        frames.append({"places": G.graph["places"], "heat": heat, "tells": tells,
+                       "say": say, "price": price(G),
+                       "lines": {n: line(G, n) for n in NAMES}})
 
-def advance():
-    st.session_state.prices.append(st.session_state.world.step()[-1])
+    for day in range(1, days + 1):
+        if day == notice_day:
+            world.post_notice()
+        world.step(snapshot)
+    return frames
 
 
 st.title("Corrupt Granary")
-st.number_input("Seed", min_value=0, value=7, step=1, key="seed", on_change=reset)
-if "world" not in st.session_state:
-    reset()
-world = st.session_state.world
-
-playing = st.toggle("▶ Play", key="playing")
-a, b, c = st.columns(3)
-if a.button("Next day"):
-    advance()
-if b.button("Post notice", help="Guildmaster vouches for the guard"):
-    world.post_notice()
-c.button("Restart", on_click=reset)
-
-st.metric(f"Grain price, day {world.day}", f"{price(world.G):.2f}")
-st.image(village(world.G))
-st.caption("Redder means more suspicious of the guard.")
-if st.session_state.prices:
-    st.line_chart({"price": st.session_state.prices})
-
-if playing and world.day < 60:
-    time.sleep(1)
-    advance()
-    st.rerun()
+st.caption("Redder villagers suspect the gold-ringed guard more. 💬 is gossip. Suspicion drives up grain prices.")
+seed = int(st.number_input("Seed", min_value=0, value=7, step=1))
+days = st.slider("Days", 10, 60, 35)
+notice_day = st.slider("Guildmaster's notice on day (0 = never)", 0, days, 0)
+frames = simulate(seed, days, notice_day)
+data = json.dumps({"names": NAMES, "icons": ICONS, "frames": frames})
+st.iframe(PAGE.replace("__DATA__", data), height=680)
+st.subheader("Grain price over time")
+st.line_chart({"price": [f["price"] for f in frames]})
