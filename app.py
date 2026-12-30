@@ -1,6 +1,7 @@
 import copy
 import json
 import random
+import re
 from dataclasses import dataclass
 
 import networkx as nx
@@ -41,6 +42,7 @@ def believe(G, holder, subject, weight, receipt_id, hops, amount, via):
     if holder == subject or receipt_id in G.nodes[holder]["heard"]:
         return
     G.nodes[holder]["heard"].add(receipt_id)
+    G.graph.setdefault("amounts", {})[(receipt_id, holder)] = amount
     old = suspicion(G, holder, subject)
     G.add_edge(holder, subject, key="suspicion",
                weight=old + (1 - old) * weight,  # stays within 0..1
@@ -302,7 +304,8 @@ body{margin:0;font-family:'IM Fell English',Georgia,serif;background:#efe0bd;col
 #head,svg text{font-family:'MedievalSharp',Georgia,serif}
 svg{width:100%;max-width:420px}
 .p{transition:transform 1.2s ease-in-out} .p circle{transition:fill .8s 1.2s}
-#say{min-height:58px;font-size:15px;padding:4px 8px} #talk{min-height:48px;margin:4px 10px;padding:8px;background:#f8edd0;border:3px double #6b4a26;border-radius:14px;font-size:15px}
+#say{min-height:58px;font-size:15px;padding:4px 8px} #trail{margin:4px 10px;font-size:14px;text-align:left} .bad{background:#f3b0a0;border-radius:4px;font-weight:bold} #lie{font-size:14px;margin:4px}
+#talk{min-height:48px;margin:4px 10px;padding:8px;background:#f8edd0;border:3px double #6b4a26;border-radius:14px;font-size:15px}
 .p{cursor:pointer}
 @keyframes bob{50%{translate:0 -4px}} .walk>*{animation:bob .3s ease-in-out 4}
 body{border-radius:18px} #say{background:#e4d0a2;border-radius:12px;margin:6px 0}
@@ -311,6 +314,7 @@ button{font-size:18px;padding:6px 16px}
 </style>
 <div><b id="head"></b></div><div id="say"></div>
 <div id="talk">Tap a villager or a building.</div>
+<div><button id="lie">🔍 Show me the lie</button></div><div id="trail"></div>
 <svg id="map" viewBox="0 0 400 400">
 </svg>
 <div><button id="play">⏸</button> <button id="speed">1×</button> <input id="day" type="range" min="1" style="width:50%"></div>
@@ -391,11 +395,31 @@ let now = 0, playing = true, timer, waits = [];
 const slider = document.getElementById("day"), button = document.getElementById("play");
 slider.max = D.frames.length;
 function speak(n){
+  audit(n);
   document.getElementById("talk").textContent = `${D.icons[D.names.indexOf(n)]} ${n}: “${D.frames[now].lines[n]}”`;
   const small = document.createElement("small"); small.style.display = "block"; small.textContent = D.about[n];
   document.getElementById("talk").appendChild(small);
 }
 const dusk = box(0,0,400,H,"#1b2350",{opacity:0,"pointer-events":"none",rx:16});
+function audit(n){
+  const f = D.frames[now], k = f.know[n], out = document.getElementById("trail");
+  out.textContent = "";
+  if (!k) return;
+  const add = (text, bad) => { const p = document.createElement("div"); p.textContent = text; if (bad) p.className = "bad"; out.appendChild(p); };
+  add(`Ledger ${k.receipt}: ${k.truth} silver (the true sum)`);
+  let last = k.truth;
+  f.chains[n].forEach(([a,b,day,sum])=>{
+    add(`Day ${day}: ${a} → ${b}: ${sum} silver` + (sum!=last ? `  ⚠️ changed from ${last}` : ""), sum!=last);
+    last = sum;
+  });
+}
+document.getElementById("lie").onclick = ()=>{
+  playing = false; tick();
+  const liars = Object.entries(D.frames[now].know).filter(([n,k])=>k.amount!=k.truth)
+    .sort((a,b)=>b[1].amount-a[1].amount || b[1].hops-a[1].hops);
+  if (liars.length) speak(liars[0][0]);
+  else document.getElementById("trail").textContent = "No inflated story on this day. Try a later day.";
+};
 function visit(place){
   const here = D.names.filter(n=>D.frames[now].places[n]==place);
   playing = false; tick();
@@ -406,6 +430,7 @@ function show(i){
   dusk.animate([{opacity:0},{opacity:0,offset:.7},{opacity:.3}],{duration:3400,fill:"forwards"});
   now = i; slider.value = i+1;
   waits.forEach(clearTimeout); waits = [];
+  document.getElementById("trail").textContent = "";
   map.querySelectorAll(".msg").forEach(e=>e.remove());
   const f = D.frames[i], at = {}, count = {};
   D.names.forEach(n=>{
@@ -489,7 +514,16 @@ def simulate(seed, days, notice_day, amount, actions=()):
             say = "No new believers. Old suspicions slowly fade."
         else:
             say = "All quiet in the village."
-        frames.append({"places": G.graph["places"], "heat": heat, "tells": tells,
+        sums, ledger = G.graph.get("amounts", {}), G.graph["receipts"]
+        know, chains = {}, {}
+        for u, v, kind, d in G.edges(keys=True, data=True):
+            if kind == "suspicion":
+                rid = d["receipt"]
+                know[u] = {"receipt": rid, "amount": d["amount"], "hops": d["hops"],
+                           "truth": ledger[rid].amount}
+                chains[u] = [[a, b, when, sums.get((rid, b))] for a, b, when, _ in d["via"]]
+        frames.append({"know": know, "chains": chains, "receipts": list(ledger),
+                       "places": G.graph["places"], "heat": heat, "tells": tells,
                        "say": say, "price": cost(world), "stock": world.stock, "case": world.case,
                        "believers": len(heat), "evidence": len(world.testimony),
                        "silenced": len(world.silenced), "opened": world.opened,
@@ -610,7 +644,7 @@ with village_box:
     st.subheader(f"Ending: {ending(frames)}")
     st.caption(f"Grain left in the granary: {frames[-1]['stock']} of {P['stock']} sacks")
     data = json.dumps({"about": ABOUT, "market": P["market"], "places": PLACES[:P["buildings"]], "names": NAMES, "icons": ICONS + ["🧑"] * len(EXTRA), "frames": frames})
-    st.iframe(PAGE.replace("__DATA__", data), height=240 + int(1.05 * (190 * ((P["buildings"] + 1) // 2) + 20)))
+    st.iframe(PAGE.replace("__DATA__", data), height=520 + int(1.05 * (190 * ((P["buildings"] + 1) // 2) + 20)))
 with tab_predict:
     def forecast(start, actions, runs=100):
         """Freeze this town on a given day, then play out many possible futures."""
@@ -639,6 +673,21 @@ with tab_predict:
                             "peak": high, "grain": town.stock, "price": cost(town)})
         return results
 
+
+    st.subheader("⚖️ Same town, three histories")
+    event = st.slider("Intervene on day", 2, days, min(6, days))
+    histories = {
+        "No notice": simulate(seed, days, 0, amount),
+        "Guildmaster notice": simulate(seed, days, event, amount),
+        "Sergeant paid off": simulate(seed, days, 0, amount, ((event, "Pay off the sergeant"),)),
+    }
+    measure = st.selectbox("Compare", ["Suspicious villagers", "Grain left", "Grain price"])
+    field = {"Suspicious villagers": "believers", "Grain left": "stock", "Grain price": "price"}[measure]
+    st.line_chart({name: [f[field] for f in run] for name, run in histories.items()})
+    st.table([{"History": name, "Ending": ending(run), "Grain left": run[-1]["stock"],
+               "Most suspects": max(f["believers"] for f in run)} for name, run in histories.items()])
+    st.caption("Same seed and cast. After day "
+               f"{event} the dice can fall differently, so one town is an example, not proof.")
 
     st.subheader("🔮 Prediction")
     start = st.slider("Predict from day", 1, days - 1, 1)
@@ -691,6 +740,40 @@ with tab_talk:
         st.chat_message(message["role"]).write(message["content"])
 
     question = st.chat_input(f"Ask the {who} something")
+    def gate(claim, frame, who):
+        """Plain code, no AI: return the reasons an answer must be rejected."""
+        known = frame["know"].get(who)
+        say = str(claim.get("say", ""))
+        rid, amount = claim.get("receipt_id"), claim.get("amount")
+        reasons = []
+        if rid and rid not in frame["receipts"]:
+            reasons.append(f"cites receipt {rid}, which does not exist")
+        elif rid and (not known or rid != known["receipt"]):
+            reasons.append(f"cites {rid}, which the {who} does not hold")
+        allowed = {str(known["amount"])} if known else set()
+        if amount not in (None, 0) and str(amount) not in allowed:
+            reasons.append(f"claims {amount} silver, not what the {who} heard")
+        extra = set(re.findall(r"\d+", say)) - allowed - {str(day)}
+        if extra:
+            reasons.append(f"mentions unsupported numbers: {', '.join(sorted(extra))}")
+        if claim.get("saw_it") and (not known or known["hops"] > 0):
+            reasons.append("claims to be an eyewitness but is not")
+        if not say:
+            reasons.append("no answer text")
+        return reasons
+
+    st.markdown("**🛡️ Gate**")
+    score = st.session_state.setdefault("gate", {"checked": 0, "rejected": 0})
+    board = st.empty()
+    if st.button("Test the gate with three fake answers"):
+        fakes = [{"say": "Receipt r999 proves it.", "receipt_id": "r999"},
+                 {"say": "He took 500 silver!", "amount": 500},
+                 {"say": "I watched him take it.", "saw_it": True}]
+        for fake in fakes:
+            reasons = gate(fake, frame, who)
+            st.write(f"“{fake['say']}” → " + ("❌ " + "; ".join(reasons) if reasons else "✅ passes"))
+        st.caption(f"Hand-written tests against the {who} on day {day}, not AI output.")
+
     if question:
         st.chat_message("user").write(question)
         used = st.session_state.get("used", 0)
@@ -701,38 +784,50 @@ with tab_talk:
         else:
             import requests
 
-            # Only this villager's own knowledge goes in; the reply never changes the game.
+            known = frame["know"].get(who)
             system = (
-                f"You are the {who} in a small grain-trading village. It is day {day}. "
+                f"You are the {who} in a small village. It is day {day}. "
                 f"Your personality: {ABOUT[who]} "
-            f"What you know about the guard: {frame['lines'][who]} "
-                "Answer in character, in at most two short sentences. "
-                "Do not invent events, names or amounts. If you don't know, say so."
+                f"What you know about the guard: {frame['lines'][who]} "
+                f"Your receipt id: {known['receipt'] if known else 'none'}. "
+                'Reply only with JSON: {"say": "at most two sentences in character", '
+                '"receipt_id": string or null, "amount": number or null, "saw_it": true or false}. '
+                "Do not invent events or numbers."
             )
             try:
                 reply = requests.post(
                     "https://api.groq.com/openai/v1/chat/completions",
                     headers={"Authorization": f"Bearer {st.secrets['GROQ_API_KEY']}"},
-                    json={
-                        "model": "openai/gpt-oss-20b",
-                        "reasoning_effort": "low",
-                        "max_completion_tokens": 1000,
-                        "messages": [{"role": "system", "content": system}] + chat[-6:]
-                                    + [{"role": "user", "content": question}],
-                    },
+                    json={"model": "openai/gpt-oss-20b", "reasoning_effort": "low",
+                          "max_completion_tokens": 1000,
+                          "response_format": {"type": "json_object"},
+                          "messages": [{"role": "system", "content": system}] + chat[-6:]
+                                      + [{"role": "user", "content": question}]},
                     timeout=30,
                 )
+                st.session_state["used"] = used + 1
                 if reply.status_code == 429:
                     st.warning("The free limit is used up for now. Try again later.")
                 else:
                     reply.raise_for_status()
-                    answer = (reply.json()["choices"][0]["message"]["content"] or "").strip()
-                    if answer:
-                        chat += [{"role": "user", "content": question},
-                                 {"role": "assistant", "content": answer}]
-                        st.session_state["used"] = used + 1
-                        st.chat_message("assistant").write(answer)
+                    try:
+                        claim = json.loads(reply.json()["choices"][0]["message"]["content"])
+                        assert isinstance(claim, dict)
+                    except (ValueError, TypeError, AssertionError):
+                        claim = {}
+                    reasons = gate(claim, frame, who)
+                    score["checked"] += 1
+                    if reasons:
+                        score["rejected"] += 1
+                        st.error("Gate rejected the AI answer: " + "; ".join(reasons))
+                        answer = frame["lines"][who]
                     else:
-                        st.warning("No answer came back. Try again.")
+                        answer = claim["say"]
+                    chat += [{"role": "user", "content": question},
+                             {"role": "assistant", "content": answer}]
+                    st.chat_message("assistant").write(answer)
             except requests.RequestException as error:
                 st.error(f"The AI call failed: {error}")
+    rate = f"{100 * score['rejected'] / score['checked']:.0f}%" if score["checked"] else "no AI answers yet"
+    board.write(f"AI answers checked: {score['checked']} · rejected: {score['rejected']} · rate: {rate}")
+    st.caption("The gate checks receipts, sums and eyewitness claims. It cannot catch every invented detail in free text.")
