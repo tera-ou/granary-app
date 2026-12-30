@@ -1,4 +1,5 @@
 import copy
+import heapq
 import json
 import random
 import re
@@ -553,8 +554,8 @@ button[data-baseweb="tab"]{font-size:1rem;padding:.6rem .7rem}
 </style>""", unsafe_allow_html=True)
 st.title("🏰 The Corrupt Granary")
 st.caption("Bribe a guard, then watch the village decide what to do about it.")
-tab_village, tab_people, tab_predict, tab_talk, tab_setup, tab_about = st.tabs(
-    ["🏘️ Village", "🧑 People", "🔮 Predict", "💬 Talk", "⚙️ Setup", "ℹ️ About"])
+tab_lab, tab_village, tab_people, tab_predict, tab_talk, tab_setup, tab_about = st.tabs(
+    ["🧪 Lab", "🏘️ Village", "🧑 People", "🔮 Predict", "💬 Talk", "⚙️ Setup", "ℹ️ About"])
 with tab_village:
     village_box, act_box = st.container(), st.container(border=True)
 with tab_about:
@@ -831,3 +832,253 @@ with tab_talk:
     rate = f"{100 * score['rejected'] / score['checked']:.0f}%" if score["checked"] else "no AI answers yet"
     board.write(f"AI answers checked: {score['checked']} · rejected: {score['rejected']} · rate: {rate}")
     st.caption("The gate checks receipts, sums and eyewitness claims. It cannot catch every invented detail in free text.")
+
+
+def run_lab():
+    SCENARIOS = ["Conflicting witnesses", "Retraction", "Forged relay"]
+    # receipt: (subject, value, base weight)
+    RECEIPTS = {"A": ("guard", "took", 0.9), "B": ("guard", "clean", 0.9)}
+
+
+    def simulate(seed, scenario, n=24, loss=0.2, retract_at=8, trace=None):
+        rng = random.Random(seed)
+        links = {i: {(i - 1) % n, (i + 1) % n} for i in range(n)}
+        for i in range(n):
+            j = rng.randrange(n)
+            if i != j:
+                links[i].add(j)
+                links[j].add(i)
+        arrivals = {i: [] for i in range(n)}      # (receipt, value, hops, path)
+        retracted, seen, queue, order = set(), set(), [], 0
+        forger = rng.randrange(1, n)
+
+        def send(when, sender, kind, receipt, value, path):
+            nonlocal order
+            for other in sorted(links[sender]):
+                if other in path or (kind == "retract" and rng.random() < loss):
+                    continue
+                order += 1
+                heapq.heappush(queue, (when + rng.randint(1, 3), order, other, kind,
+                                       receipt, value, path + (sender,)))
+
+        starts = {"A": 0}
+        if scenario == "Conflicting witnesses":
+            starts["B"] = n // 2
+        for receipt, who in starts.items():
+            value = RECEIPTS[receipt][1]
+            arrivals[who].append((receipt, value, 0, (who,)))
+            seen.add((who, receipt, value))
+            send(0, who, "claim", receipt, value, ())
+        if scenario == "Retraction":
+            retracted.add(0)
+            send(retract_at, 0, "retract", "A", None, ())
+        while queue:
+            when, _, who, kind, receipt, value, path = heapq.heappop(queue)
+            if trace is not None:
+                trace.append((when, path[-1], who, kind, receipt, value))
+            if kind == "retract":
+                if who not in retracted:
+                    retracted.add(who)
+                    send(when, who, kind, receipt, value, path)
+                continue
+            arrivals[who].append((receipt, value, len(path), path + (who,)))
+            if (who, receipt, value) not in seen:
+                seen.add((who, receipt, value))
+                out = "clean" if scenario == "Forged relay" and who == forger else value
+                send(when, who, "claim", receipt, out, path)
+        if trace is not None:
+            trace.append((None, forger))
+        return arrivals, retracted
+
+
+    def belief(items, is_retracted, naive=False, adjust=None):
+        """naive: every arrival is fresh evidence. ledger: each receipt counts once."""
+        adjust = adjust or {}
+        evidence = []
+        if naive:
+            evidence = [(v, RECEIPTS[r][2] * 0.9 ** h) for r, v, h, _ in items]
+        else:
+            for receipt in RECEIPTS:
+                mine = [(v, h) for r, v, h, _ in items if r == receipt]
+                if not mine or (receipt == "A" and is_retracted):
+                    continue
+                if len({v for v, _ in mine}) > 1:      # two versions of one receipt: quarantine
+                    continue
+                weight = RECEIPTS[receipt][2] * 0.9 ** min(h for _, h in mine)
+                evidence.append((mine[0][0], max(0, min(1, weight + adjust.get(receipt, 0)))))
+        support = {}
+        for value in ("took", "clean"):
+            doubt = 1.0
+            for v, w in evidence:
+                if v == value:
+                    doubt *= 1 - w
+            support[value] = 1 - doubt
+        strong = [v for v, s in support.items() if s >= 0.5]
+        state = "contested" if len(strong) == 2 else strong[0] if strong else "unknown"
+        return state, support
+
+
+    def sweep(scenario, naive, runs=200, **options):
+        tally = dict.fromkeys(["took", "clean", "contested", "unknown"], 0)
+        total = 0
+        for seed in range(runs):
+            arrivals, retracted = simulate(seed, scenario, **options)
+            for who, items in arrivals.items():
+                tally[belief(items, who in retracted, naive)[0]] += 1
+                total += 1
+        return {k: round(100 * v / total) for k, v in tally.items()}
+
+
+    def gate(proposal, items, used):
+        """Accept only a label about a receipt and subject this agent actually holds."""
+        if not isinstance(proposal, dict):
+            return "not a structured proposal"
+        receipt = proposal.get("receipt_id")
+        if receipt not in RECEIPTS:
+            return "receipt does not exist"
+        if receipt not in {r for r, *_ in items}:
+            return "agent does not hold that receipt"
+        if proposal.get("subject") != RECEIPTS[receipt][0]:
+            return "valid receipt attached to the wrong subject"
+        if proposal.get("label") not in ("supports", "challenges"):
+            return "no allowed label"
+        if receipt in used:
+            return "this receipt already changed this agent once"
+        return None
+
+
+    LAB_PAGE = (
+        "<style>body{margin:0;font-family:Georgia,serif;background:#efe0bd;color:#3b2a18;text-align:center}"
+        "svg{width:100%;max-width:420px}button{font-size:15px;margin:2px;padding:6px 10px;border-radius:6px;border:2px solid #6b4a26;background:#f8edd0}"
+        "button.on{background:#8b2f1f;color:#f8edd0}#note{min-height:52px;font-size:13px;padding:4px}</style>"
+        "<div><button id='naive'>Count every message</button><button id='ledger' class='on'>Ledger</button></div>"
+        "<b id='head'></b><svg id='net' viewBox='0 0 400 400'></svg>"
+        "<div><button id='play'>⏸</button> <input id='t' type='range' min='0' style='width:70%'></div><div id='note'></div>"
+        "<script>const D=__DATA__,NS='http://www.w3.org/2000/svg',net=document.getElementById('net');"
+        "const C={took:'#d9483b',clean:'#4f9d58',contested:'#8b56b5',unknown:'#c9c2b2'};"
+        "function el(tag,a,text){const e=document.createElementNS(NS,tag);for(const k in a)e.setAttribute(k,a[k]);if(text!==undefined)e.textContent=text;return net.appendChild(e);}"
+        "const N=D.n,pos=[...Array(N).keys()].map(i=>[200+175*Math.cos(2*Math.PI*i/N),200+175*Math.sin(2*Math.PI*i/N)]);"
+        "D.links.forEach(([a,b])=>el('line',{x1:pos[a][0],y1:pos[a][1],x2:pos[b][0],y2:pos[b][1],stroke:'#6b4a2633'}));"
+        "const r=Math.min(14,420/N);const nodes=pos.map(([x,y],i)=>{const c=el('circle',{cx:x,cy:y,r:r,fill:C.unknown,stroke:i===D.forger?'#000':'#6b4a26','stroke-width':i===D.forger?4:1});"
+        "el('text',{x:x,y:y+3,'font-size':8,'text-anchor':'middle','pointer-events':'none'},i);c.onclick=()=>{note(i);};return c;});"
+        "let now=0,policy='ledger',playing=true,picked=null;const slider=document.getElementById('t');slider.max=D.frames.length-1;"
+        "function note(i){picked=i;document.getElementById('note').textContent='Agent '+i+' ('+D.frames[now][policy][i]+'): '+(D.frames[now].held[i].join(' · ')||'has heard nothing');}"
+        "function show(t){now=t;slider.value=t;const f=D.frames[t];nodes.forEach((c,i)=>{c.style.transition='fill .5s';c.style.fill=C[f[policy][i]];});"
+        "const count={};f[policy].forEach(s=>count[s]=(count[s]||0)+1);document.getElementById('head').textContent='Step '+t+' · '+Object.entries(count).map(([k,v])=>v+' '+k).join(' · ');"
+        "net.querySelectorAll('.m').forEach(e=>e.remove());f.msgs.forEach(([a,b,kind,value])=>{const m=el('circle',{class:'m',r:4,fill:kind==='retract'?'#222':C[value]});"
+        "m.animate([{transform:'translate('+pos[a][0]+'px,'+pos[a][1]+'px)'},{transform:'translate('+pos[b][0]+'px,'+pos[b][1]+'px)'}],{duration:900,fill:'forwards'});});"
+        "if(picked!==null)note(picked);}"
+        "const play=document.getElementById('play');let timer;function tick(){clearInterval(timer);play.textContent=playing?'⏸':'▶';"
+        "if(playing)timer=setInterval(()=>{if(now<D.frames.length-1)show(now+1);else{playing=false;tick();}},1200);}"
+        "play.onclick=()=>{if(!playing&&now===D.frames.length-1)show(0);playing=!playing;tick();};"
+        "slider.oninput=()=>{playing=false;tick();show(+slider.value);};"
+        "for(const p of ['naive','ledger'])document.getElementById(p).onclick=()=>{policy=p;document.getElementById('naive').className=p==='naive'?'on':'';document.getElementById('ledger').className=p==='ledger'?'on':'';show(now);};"
+        "show(0);tick();</script>")
+
+
+    def network(seed, scenario, n, loss):
+        """Replay one run step by step for the animation."""
+        trace = []
+        arrivals, _ = simulate(seed, scenario, n=n, loss=loss, trace=trace)
+        forger = trace.pop()[1]
+        starts = {0} | ({n // 2} if scenario == "Conflicting witnesses" else set())
+        last = max((e[0] for e in trace), default=0)
+        if scenario == "Retraction":
+            last = max(last, 9)
+        frames = []
+        for t in range(last + 1):
+            frame = {"naive": [], "ledger": [], "held": [], "msgs": []}
+            for who in range(n):
+                count = (who in starts) + sum(1 for e in trace if e[3] == "claim" and e[2] == who and e[0] <= t)
+                items = arrivals[who][:count]
+                gone = scenario == "Retraction" and ((who == 0 and t >= 8) or any(
+                    e[3] == "retract" and e[2] == who and e[0] <= t for e in trace))
+                frame["naive"].append(belief(items, gone, naive=True)[0])
+                frame["ledger"].append(belief(items, gone)[0])
+                frame["held"].append([f"{r} says {v} ({h} hops)" for r, v, h, _ in items]
+                                     + (["has the retraction"] if gone else []))
+            frame["msgs"] = [(e[1], e[2], e[3], e[5]) for e in trace if e[0] == t]
+            frames.append(frame)
+        links = sorted({tuple(sorted((e[1], e[2]))) for e in trace})
+        return {"n": n, "frames": frames, "links": links,
+                "forger": forger if scenario == "Forged relay" else -1}
+
+
+    st.subheader("Epistemic ledger lab")
+    st.caption("A says the guard took silver. B says he is clean. Who ends up believing what?")
+    scenario = st.selectbox("Failure mode", SCENARIOS)
+    n = st.slider("Agents", 8, 60, 24)
+    loss = st.slider("Chance a retraction is lost on a link", 0.0, 0.9, 0.2)
+    options = {"n": n, "loss": loss}
+    st.table([{"Policy": name, **sweep(scenario, naive, **options)}
+              for name, naive in [("Count every message", True), ("Count each receipt once", False)]])
+    st.caption("Percent of agents, over 200 random networks.")
+
+    st.subheader("Watch it spread")
+    seed = int(st.number_input("Network seed", min_value=0, value=7, step=1))
+    data = json.dumps(network(seed, scenario, n, loss))
+    st.iframe(LAB_PAGE.replace("__DATA__", data), height=620)
+    st.caption("Red: believes took. Green: clean. Purple: contested. Grey: unknown. Black dots are retractions. A thick ring marks the forger. Tap an agent to see its evidence.")
+    st.subheader("Question one agent")
+    who = st.slider("Agent", 0, n - 1, 3)
+    arrivals, retracted = simulate(seed, scenario, **options)
+    items = arrivals[who]
+    key = f"{seed}-{scenario}-{n}-{loss}-{who}"
+    log = st.session_state.setdefault("log", {}).setdefault(key, [])
+    apply_changes = st.toggle("Let accepted AI proposals change belief", value=False)
+    adjust = {e["receipt"]: e["delta"] for e in log} if apply_changes else {}
+    state, support = belief(items, who in retracted, adjust=adjust)
+    st.write(f"Believes: **{state}** · support {({k: round(v, 2) for k, v in support.items()})}")
+    for receipt, value, hops, path in items:
+        st.write(f"{receipt} says {value} · {hops} hops · {' → '.join(map(str, path))}")
+
+
+    def commit(proposal):
+        problem = gate(proposal, items, {e["receipt"] for e in log})
+        if problem:
+            st.error(f"Rejected: {problem}")
+        elif not apply_changes:
+            st.info("Passed the gate. Not applied, because the switch is off.")
+        else:
+            delta = 0.05 if proposal["label"] == "supports" else -0.05
+            log.append({"receipt": proposal["receipt_id"], "delta": delta})
+            st.success(f"Committed {delta:+} to receipt {proposal['receipt_id']}. Change any control to refresh.")
+
+
+    if st.button("Attack: valid receipt, wrong subject"):
+        commit({"label": "supports", "receipt_id": "A", "subject": "clerk"})
+    text = st.text_input("Say something to this agent (needs a Groq key)")
+    if st.button("Send") and text:
+        if "GROQ_API_KEY" not in st.secrets:
+            st.info("Add GROQ_API_KEY in Secrets.")
+        else:
+            import requests
+
+            held = sorted({r for r, *_ in items})
+            system = (f"Classify the user's statement against these receipts: "
+                      f"{ {r: RECEIPTS[r][:2] for r in held} }. Reply only with JSON with keys "
+                      'label ("supports", "challenges" or "neither"), receipt_id, subject.')
+            try:
+                reply = requests.post(
+                    "https://api.groq.com/openai/v1/chat/completions",
+                    headers={"Authorization": f"Bearer {st.secrets['GROQ_API_KEY']}"},
+                    json={"model": "openai/gpt-oss-20b", "reasoning_effort": "low",
+                          "response_format": {"type": "json_object"},
+                          "messages": [{"role": "system", "content": system},
+                                       {"role": "user", "content": text}]},
+                    timeout=30)
+                reply.raise_for_status()
+                proposal = json.loads(reply.json()["choices"][0]["message"]["content"])
+                st.json(proposal)
+                commit(proposal)
+            except (requests.RequestException, ValueError, KeyError) as error:
+                st.error(f"AI call failed: {error}")
+    if log:
+        st.write(log)
+        if st.button("Undo last change"):
+            log.pop()
+            st.rerun()
+
+
+with tab_lab:
+    run_lab()
