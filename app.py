@@ -264,23 +264,28 @@ def run(seed=7, days=40, bribe=True, on_day=None):
 ICONS = ["💂", "🎖️", "📜", "💰", "🗡️", "🥖", "🍺", "📦", "🌾", "👵"]
 
 PAGE = """<style>
-body{margin:0;font-family:sans-serif;background:#fff;color:#222;text-align:center}
+@import url('https://fonts.googleapis.com/css2?family=IM+Fell+English&family=MedievalSharp&display=swap');
+body{margin:0;font-family:'IM Fell English',Georgia,serif;background:#efe0bd;color:#3b2a18;text-align:center;padding:6px}
+#head,svg text{font-family:'MedievalSharp',Georgia,serif}
 svg{width:100%;max-width:420px}
 .p{transition:transform 1.2s ease-in-out} .p circle{transition:fill .8s 1.2s}
-#say{min-height:58px;font-size:15px;padding:4px 8px} #talk{min-height:48px;margin:4px 10px;padding:8px;border:2px solid #333;border-radius:14px;font-size:15px}
+#say{min-height:58px;font-size:15px;padding:4px 8px} #talk{min-height:48px;margin:4px 10px;padding:8px;background:#f8edd0;border:3px double #6b4a26;border-radius:14px;font-size:15px}
 .p{cursor:pointer}
+@keyframes bob{50%{translate:0 -4px}} .walk>*{animation:bob .3s ease-in-out 4}
+body{border-radius:18px} #say{background:#e4d0a2;border-radius:12px;margin:6px 0}
+svg{border-radius:10px;border:5px ridge #7a5a32;box-sizing:border-box} button{border-radius:6px;border:2px solid #6b4a26;background:#8b2f1f;color:#f8edd0} input{accent-color:#8b2f1f}
 button{font-size:18px;padding:6px 16px}
 </style>
 <div><b id="head"></b></div><div id="say"></div>
-<div id="talk">Tap a villager to hear them.</div>
+<div id="talk">Tap a villager or a building.</div>
 <svg id="map" viewBox="0 0 400 400">
 </svg>
-<div><button id="play">⏸</button> <input id="day" type="range" min="1" style="width:65%"></div>
+<div><button id="play">⏸</button> <button id="speed">1×</button> <input id="day" type="range" min="1" style="width:50%"></div>
 <script>
 const D = __DATA__, NS = "http://www.w3.org/2000/svg", map = document.getElementById("map");
 const spots = {};
-D.places.forEach((p,i)=>spots[p] = [100+200*(i%2), 70+180*Math.floor(i/2), ""]);
-const H = 180*Math.ceil(D.places.length/2)+20;
+D.places.forEach((p,i)=>spots[p] = [100+200*(i%2), 70+190*Math.floor(i/2), ""]);
+const H = 190*Math.ceil(D.places.length/2)+20;
 map.setAttribute("viewBox", `0 0 400 ${H}`);
 function el(tag, attrs, text, parent=map){
   const e = document.createElementNS(NS, tag);
@@ -290,24 +295,51 @@ function el(tag, attrs, text, parent=map){
 }
 function box(x,y,w,h,fill,extra={}){ return el("rect",{x,y,width:w,height:h,fill,...extra}); }
 function tree(x,y){ box(x-2,y,4,12,"#7a5230"); el("circle",{cx:x,cy:y-4,r:12,fill:"#4f8a3c"}); el("circle",{cx:x-5,cy:y-9,r:7,fill:"#66a34c"}); }
-box(0,0,400,H,"#a8d08d",{rx:16});
-box(188,20,24,H-40,"#d9b97c");
-D.places.forEach((p,i)=>box(100,spots[p][1]-4,200,12,"#d9b97c"));
-for (let y=30;y<H;y+=95){ tree(16,y); tree(384,y+40); tree(200,y+55); }
+const defs = el("defs",{});
+const grass = el("radialGradient",{id:"grass",r:"75%"},"",defs);
+el("stop",{offset:"0","stop-color":"#a9b96f"},"",grass); el("stop",{offset:"1","stop-color":"#5f7440"},"",grass);
+box(0,0,400,H,"url(#grass)",{rx:18});
+const rnd = i => (Math.sin(i*99.7)*43758.5) % 1;
+for (let i=0;i<260;i++){ const x=Math.abs(rnd(i))*390+5, y=Math.abs(rnd(i+500))*(H-12)+6;
+  el("path",{d:`M${x} ${y}l2 -5l2 5`,stroke:"#5d8a45",fill:"none",opacity:.6}); }
+for (let i=0;i<50;i++) el("circle",{cx:Math.abs(rnd(i+900))*390+5,cy:Math.abs(rnd(i+1300))*(H-12)+6,r:1.8,fill:["#fff","#ffd93d","#f49ac1"][i%3]});
+const road = `M200 0 C170 ${H*.3} 230 ${H*.6} 200 ${H}`;
+el("path",{d:road,fill:"none",stroke:"#a9895c","stroke-width":30});
+el("path",{d:road,fill:"none",stroke:"#b7a382","stroke-width":24});
+el("path",{d:road,fill:"none",stroke:"#8d7a5c","stroke-width":20,"stroke-dasharray":"3 5",opacity:.6});
+D.places.forEach(p=>{ const [x,y]=spots[p]; el("path",{d:`M${x} ${y+4}Q${(x+200)/2} ${y+22} 200 ${y+10}`,fill:"none",stroke:"#d8bd8b","stroke-width":11,"stroke-linecap":"round"}); });
+for (let y=30;y<H;y+=95){ tree(16,y); tree(384,y+40); }
 for (const [name,[x,y]] of Object.entries(spots)){
-  const wall = {granary:"#c98b52",tavern:"#e8d3a2",gate:"#a9a9a9",mill:"#d8c4a8",market:"#e6b15c",chapel:"#eee8dc",smithy:"#8d8d8d",bakery:"#f0c987",docks:"#9bb7c9",barracks:"#a7a17a"}[name];
-  box(x-34,y-28,68,34,wall,{stroke:"#5a4030"});
-  if (name=="gate") for (let i=0;i<4;i++) box(x-34+i*19,y-38,11,10,wall,{stroke:"#5a4030"});
-  else el("path",{d:`M${x-42} ${y-28}L${x} ${y-50}L${x+42} ${y-28}Z`,fill:name=="granary"?"#8b3a2b":"#5b6e8c"});
+  const stone = ["gate","chapel","barracks","smithy"].includes(name);
+  const wall = stone ? "#9d978a" : "#e2cf9f";
+  el("ellipse",{cx:x+8,cy:y+8,rx:48,ry:9,fill:"#0004"});
+  box(x-34,y-28,68,34,wall,{stroke:"#3f2c1a","stroke-width":1.5});
+  if (stone) for (let r=0;r<4;r++){ el("path",{d:`M${x-34} ${y-20+r*8}h68`,stroke:"#0003"});
+    for (let c=0;c<5;c++) el("path",{d:`M${x-28+c*14+(r%2)*7} ${y-28+r*8}v8`,stroke:"#0003"}); }
+  else el("path",{d:`M${x-34} ${y-12}h68M${x-20} ${y-28}v34M${x+20} ${y-28}v34M${x-34} ${y+6}L${x-20} ${y-12}M${x+34} ${y+6}L${x+20} ${y-12}`,stroke:"#5a3d22","stroke-width":3,fill:"none"});
+  if (name=="gate"){ for (const t of [-44,26]){ box(x+t,y-48,18,54,"#8f897c",{stroke:"#3f2c1a"});
+      el("path",{d:`M${x+t-3} ${y-48}L${x+t+9} ${y-66}L${x+t+21} ${y-48}Z`,fill:"#7d2a1c"}); }
+    for (let i=0;i<4;i++) box(x-24+i*13,y-36,8,9,"#8f897c",{stroke:"#3f2c1a"}); }
+  else { const thatch = !stone && name!="market";
+    el("path",{d:`M${x-44} ${y-25}L${x} ${y-55}L${x+44} ${y-25}Z`,fill:thatch?"#b8903f":"#5b4a45",stroke:"#3f2c1a","stroke-width":1.5});
+    for (let i=-30;i<=30;i+=10) el("path",{d:`M${x} ${y-52}L${x+i} ${y-27}`,stroke:thatch?"#7d5f22":"#2f2522",opacity:.6}); }
   el("path",{d:`M${x-9} ${y+6}V${y-10}Q${x} ${y-22} ${x+9} ${y-10}V${y+6}Z`,fill:"#4a3222"});
-  if (name!="gate") [-24,14].forEach(dx=>box(x+dx,y-20,10,10,"#ffe9a0",{stroke:"#5a4030"}));
+  if (name!="gate") [-28,18].forEach(dx=>{ box(x+dx,y-9,10,11,"#f2b84b",{stroke:"#3f2c1a"}); el("path",{d:`M${x+dx+5} ${y-9}v11M${x+dx} ${y-3}h10`,stroke:"#3f2c1a"}); });
+  else [-22,22].forEach(dx=>{ box(x+dx-1,y-16,3,12,"#4a3222");
+    el("ellipse",{cx:x+dx,cy:y-20,rx:3,ry:5,fill:"#ff9d2e"}).animate([{opacity:1},{opacity:.4},{opacity:.9}],{duration:600,iterations:Infinity}); });
   if (name=="mill") ["M-20 -20L20 20","M20 -20L-20 20"].forEach(d=>el("path",{d,stroke:"#5a4030","stroke-width":4,transform:`translate(${x} ${y-38})`}));
   if (name=="chapel") el("path",{d:`M${x} ${y-66}V${y-46}M${x-7} ${y-60}H${x+7}`,stroke:"#5a4030","stroke-width":3});
   if (name=="smithy"||name=="bakery") box(x+18,y-56,9,18,"#6b4f3f");
   if (name=="docks") box(x-50,y+4,100,6,"#4a90c2");
   if (name=="barracks") el("path",{d:`M${x} ${y-50}V${y-68}h16v9h-16`,fill:"#c0392b",stroke:"#5a4030"});
   if (name=="market") for (let i=0;i<6;i++) box(x-42+i*14,y-32,14,9,i%2?"#fff":"#c0392b");
-  el("text",{x,y:y+18,"font-size":12,"font-weight":"bold","text-anchor":"middle"},name);
+  if (name=="tavern"||name=="bakery"||name=="smithy") for (let i=0;i<3;i++){
+    const puff = el("circle",{cx:x+22,cy:y-58,r:4,fill:"#fff",opacity:0});
+    puff.animate([{transform:"translate(0px,0px)",opacity:.8},{transform:"translate(10px,-22px)",opacity:0}],{duration:2400,delay:i*800,iterations:Infinity});
+  }
+  box(x-44,y-60,88,70,"transparent",{style:"cursor:pointer"}).onclick = ()=>visit(name);
+  box(x-44,y+8,88,14,"#f0dfb4",{stroke:"#6b4a26",rx:3});
+  el("text",{x,y:y+19,"font-size":11,"font-weight":"bold","text-anchor":"middle"},({tavern:"The Tavern",gate:"Town Gate",granary:"Granary",mill:"The Mill",market:"Market Cross",chapel:"Chapel",smithy:"The Forge",bakery:"Bakehouse",docks:"River Docks",barracks:"Watch House"})[name]);
 }
 const coats = ["#2f4f8f","#2f4f8f","#777","#b8860b","#6a3d7a","#c96f3b","#8a2f2f","#5d6d3f","#4d7a3a","#555"];
 const people = {};
@@ -317,8 +349,8 @@ D.names.forEach((n,i)=>{
   el("path",{d:"M-11 17Q-11 -1 0 -1Q11 -1 11 17Z",fill:coats[i%10]},"",g);
   const c = el("circle",{cy:-8,r:9,fill:"#fff",stroke:n=="guard"?"#ffd700":"#333","stroke-width":n=="guard"?3:1},"",g);
   el("circle",{cx:-3,cy:-9,r:1.2,fill:"#222"},"",g); el("circle",{cx:3,cy:-9,r:1.2,fill:"#222"},"",g);
-  el("text",{x:11,y:6,"font-size":11},D.icons[i],g);
-  el("text",{y:27,"font-size":7,"text-anchor":"middle"},n,g);
+  if (i < 10) el("text",{x:11,y:6,"font-size":11},D.icons[i],g);
+  el("text",{y:i%2?31:25,"font-size":7.5,"font-weight":"bold","text-anchor":"middle"},n,g);
   g.onclick = ()=>{ playing = false; tick(); speak(n); };
   people[n] = {g,c};
 });
@@ -329,6 +361,11 @@ function speak(n){
   document.getElementById("talk").textContent = `${D.icons[D.names.indexOf(n)]} ${n}: “${D.frames[now].lines[n]}”`;
 }
 const dusk = box(0,0,400,H,"#1b2350",{opacity:0,"pointer-events":"none",rx:16});
+function visit(place){
+  const here = D.names.filter(n=>D.frames[now].places[n]==place);
+  playing = false; tick();
+  document.getElementById("talk").textContent = `${place}: ` + (here.length ? here.join(", ") : "nobody is here today");
+}
 function show(i){
   map.appendChild(dusk);
   dusk.animate([{opacity:0},{opacity:0,offset:.7},{opacity:.3}],{duration:3400,fill:"forwards"});
@@ -339,7 +376,9 @@ function show(i){
   D.names.forEach(n=>{
     const s = f.places[n], k = count[s] = (count[s]||0), [x,y] = spots[s];
     count[s]++;
-    at[n] = [x-75+30*(k%6), y+38+29*Math.floor(k/6)];
+    at[n] = [x-75+30*(k%6), y+40+34*Math.floor(k/6)];
+    const g = people[n].g; g.classList.remove("walk");
+    if (g.style.transform) requestAnimationFrame(()=>g.classList.add("walk"));
     people[n].g.style.transform = `translate(${at[n][0]}px,${at[n][1]}px)`;
     const fade = Math.round(255*(1-(f.heat[n]||0)));
     people[n].c.style.fill = `rgb(255,${fade},${fade})`;
@@ -351,7 +390,7 @@ function show(i){
                {transform:`translate(${to[0]}px,${to[1]-16}px)`}],{duration:1100,fill:"forwards",easing:"ease-in-out"});
   },1300)));
   if (f.tells.length) speak(f.tells[0][0]);
-  else document.getElementById("talk").textContent = "Tap a villager to hear them.";
+  else document.getElementById("talk").textContent = "Tap a villager or a building.";
   document.getElementById("head").textContent = `Day ${i+1}${(i+1)%D.market==0?" · MARKET DAY":""} · ${f.believers} suspect the guard · case ${f.case=="none"?"not opened":f.case}`;
   document.getElementById("say").textContent = f.say;
 }
@@ -360,8 +399,11 @@ function tick(){
   button.textContent = playing ? "⏸" : "▶";
   if (playing) timer = setInterval(()=>{
     if (now < D.frames.length-1) show(now+1); else { playing = false; tick(); }
-  }, 3500);
+  }, 3500/rate);
 }
+let rate = 1;
+const speed = document.getElementById("speed");
+speed.onclick = ()=>{ rate = rate==4 ? 1 : rate*2; speed.textContent = rate+"×"; tick(); };
 button.onclick = ()=>{ if (!playing && now == D.frames.length-1) show(0); playing = !playing; tick(); };
 slider.oninput = ()=>{ playing = false; tick(); show(slider.value-1); };
 show(0); tick();
@@ -435,8 +477,18 @@ def ending(frames):
             "buried": "Case bought off", "dropped": "Case dropped"}[frames[-1]["case"]]
 
 
-st.title("Corrupt Granary")
-with st.expander("Why this exists, and why it matters", expanded=True):
+st.markdown("""<style>
+.block-container{max-width:720px;padding-top:2.5rem}
+.stButton button{border-radius:999px;padding:.5rem 1.2rem;font-weight:600;width:100%}
+button[data-baseweb="tab"]{font-size:1rem;padding:.6rem .7rem}
+</style>""", unsafe_allow_html=True)
+st.title("🏰 The Corrupt Granary")
+st.caption("Bribe a guard, then watch the village decide what to do about it.")
+tab_village, tab_predict, tab_talk, tab_setup, tab_about = st.tabs(
+    ["🏘️ Village", "🔮 Predict", "💬 Talk", "⚙️ Setup", "ℹ️ About"])
+with tab_village:
+    village_box, act_box = st.container(), st.container(border=True)
+with tab_about:
     st.markdown("""
 **Purpose**
 
@@ -459,161 +511,163 @@ Tools like this could be used to rehearse how to spread rumors or pressure witne
 
 **How to watch:** gold ring = guard, redder = more suspicious, 💬 = gossip. Tap a villager to hear them.
 """)
-st.caption("Redder villagers suspect the gold-ringed guard more. 💬 is gossip. Suspicion drives up grain prices.")
-seed = int(st.number_input("Seed", min_value=0, value=7, step=1))
-days = st.slider("Days", 10, 60, 35)
-notice_day = st.slider("Guildmaster's notice on day (0 = never)", 0, days, 0)
-amount = st.slider("Your bribe (silver)", 0, 40, 20, step=10)
-with st.expander("⚙️ Advanced settings"):
-    if st.button("Reset to defaults"):
-        for row in SETTINGS:
-            st.session_state.pop("p_" + row[1], None)
-    group = None
-    for section, name, label, low, high, default, step in SETTINGS:
-        if section != group:
-            group = section
-            st.markdown(f"**{section}**")
-        P[name] = st.slider(label, low, high, default, step, key="p_" + name)
+with tab_setup:
+    seed = int(st.number_input("Seed", min_value=0, value=7, step=1))
+    days = st.slider("Days", 10, 60, 35)
+    notice_day = st.slider("Guildmaster's notice on day (0 = never)", 0, days, 0)
+    amount = st.slider("Your bribe (silver)", 0, 40, 20, step=10)
+    with st.expander("⚙️ Advanced settings"):
+        if st.button("Reset to defaults"):
+            for row in SETTINGS:
+                st.session_state.pop("p_" + row[1], None)
+        group = None
+        for section, name, label, low, high, default, step in SETTINGS:
+            if section != group:
+                group = section
+                st.markdown(f"**{section}**")
+            P[name] = st.slider(label, low, high, default, step, key="p_" + name)
 NAMES[:] = ALL_NAMES[:P["villagers"]]
 DECAY, SHARE_AT = P["forget"], P["share"]
-st.subheader("🎮 Your move")
-moves = st.session_state.setdefault("moves", [])
-choice = st.selectbox("Action", ACTIONS)
-when = st.slider("On day", 2, days, min(5, days))
-left, right = st.columns(2)
-if left.button("Do it"):
-    moves.append((when, choice))
-if right.button("Undo all"):
-    moves.clear()
-for d, name in moves:
-    st.write(f"Day {d}: {name}")
+with act_box:
+    st.subheader("🎮 Your move")
+    moves = st.session_state.setdefault("moves", [])
+    choice = st.selectbox("Action", ACTIONS)
+    when = st.slider("On day", 2, days, min(5, days))
+    left, right = st.columns(2)
+    if left.button("Do it"):
+        moves.append((when, choice))
+    if right.button("Undo all"):
+        moves.clear()
+    for d, name in moves:
+        st.write(f"Day {d}: {name}")
 actions = tuple(moves)
 frames = simulate(seed, days, notice_day, amount, actions)
-st.subheader(f"Ending: {ending(frames)}")
-st.caption(f"Grain left in the granary: {frames[-1]['stock']} of {P['stock']} sacks")
-data = json.dumps({"market": P["market"], "places": PLACES[:P["buildings"]], "names": NAMES, "icons": ICONS + ["🧑"] * len(EXTRA), "frames": frames})
-st.iframe(PAGE.replace("__DATA__", data), height=240 + int(1.05 * (180 * ((P["buildings"] + 1) // 2) + 20)))
-def forecast(start, actions, runs=100):
-    """Freeze this town on a given day, then play out many possible futures."""
-    world, peak = World(seed, amount=amount), 0
-    def count(G):
-        return len({u for u, _, k in G.edges(keys=True) if k == "suspicion"})
-    def advance_one(town, day):
-        if day == notice_day:
-            town.post_notice()
-        for when, name in actions:
-            if when == day:
-                town.act(name)
-        seen = []
-        town.step(lambda _, G: seen.append(count(G)))
-        return seen[0]
-    for day in range(1, start + 1):
-        peak = max(peak, advance_one(world, day))
-    results = []
-    for k in range(runs):
-        town, high = copy.deepcopy(world), peak
-        town.rng = random.Random(1000 + k)
-        for day in range(start + 1, days + 1):
-            high = max(high, advance_one(town, day))
-        results.append({"ending": ending([{"case": town.case}]), "opened": town.opened,
-                        "silenced": len(town.silenced), "evidence": len(town.testimony),
-                        "peak": high, "grain": town.stock, "price": cost(town)})
-    return results
+with village_box:
+    st.subheader(f"Ending: {ending(frames)}")
+    st.caption(f"Grain left in the granary: {frames[-1]['stock']} of {P['stock']} sacks")
+    data = json.dumps({"market": P["market"], "places": PLACES[:P["buildings"]], "names": NAMES, "icons": ICONS + ["🧑"] * len(EXTRA), "frames": frames})
+    st.iframe(PAGE.replace("__DATA__", data), height=240 + int(1.05 * (190 * ((P["buildings"] + 1) // 2) + 20)))
+with tab_predict:
+    def forecast(start, actions, runs=100):
+        """Freeze this town on a given day, then play out many possible futures."""
+        world, peak = World(seed, amount=amount), 0
+        def count(G):
+            return len({u for u, _, k in G.edges(keys=True) if k == "suspicion"})
+        def advance_one(town, day):
+            if day == notice_day:
+                town.post_notice()
+            for when, name in actions:
+                if when == day:
+                    town.act(name)
+            seen = []
+            town.step(lambda _, G: seen.append(count(G)))
+            return seen[0]
+        for day in range(1, start + 1):
+            peak = max(peak, advance_one(world, day))
+        results = []
+        for k in range(runs):
+            town, high = copy.deepcopy(world), peak
+            town.rng = random.Random(1000 + k)
+            for day in range(start + 1, days + 1):
+                high = max(high, advance_one(town, day))
+            results.append({"ending": ending([{"case": town.case}]), "opened": town.opened,
+                            "silenced": len(town.silenced), "evidence": len(town.testimony),
+                            "peak": high, "grain": town.stock, "price": cost(town)})
+        return results
 
 
-st.subheader("🔮 Prediction")
-start = st.slider("Predict from day", 1, days - 1, 1)
+    st.subheader("🔮 Prediction")
+    start = st.slider("Predict from day", 1, days - 1, 1)
 
 
-def summary(results):
-    def share(test):
-        return round(100 * sum(map(test, results)) / len(results))
+    def summary(results):
+        def share(test):
+            return round(100 * sum(map(test, results)) / len(results))
 
-    def middle(key):
-        return round(sorted(r[key] for r in results)[len(results) // 2])
+        def middle(key):
+            return round(sorted(r[key] for r in results)[len(results) // 2])
 
-    rows = {f"{name} %": share(lambda r: r["ending"] == name) for name in
-            ("Guard arrested", "Case bought off", "Case dropped", "Never investigated")}
-    rows.update({"Investigation opens %": share(lambda r: r["opened"] > 0),
-                 "A witness is silenced %": share(lambda r: r["silenced"] > 0),
-                 "Peak suspects": middle("peak"), "Grain left": middle("grain"),
-                 "Grain price": middle("price")})
-    return rows
+        rows = {f"{name} %": share(lambda r: r["ending"] == name) for name in
+                ("Guard arrested", "Case bought off", "Case dropped", "Never investigated")}
+        rows.update({"Investigation opens %": share(lambda r: r["opened"] > 0),
+                     "A witness is silenced %": share(lambda r: r["silenced"] > 0),
+                     "Peak suspects": middle("peak"), "Grain left": middle("grain"),
+                     "Grain price": middle("price")})
+        return rows
 
 
-before = summary(forecast(start, ()))
-after = summary(forecast(start, actions)) if actions else before
-st.table([{"Prediction": k, "Without you": before[k], "With you": after[k],
-           "Change": f"{after[k] - before[k]:+d}"} for k in before])
-st.caption("100 possible futures each. Changes of a few points can be chance.")
+    before = summary(forecast(start, ()))
+    after = summary(forecast(start, actions)) if actions else before
+    st.table([{"Prediction": k, "Without you": before[k], "With you": after[k],
+               "Change": f"{after[k] - before[k]:+d}"} for k in before])
+    st.caption("100 possible futures each. Changes of a few points can be chance.")
 
-st.subheader("Trends")
-CHARTS = {"Suspicious villagers": "believers", "Testimonies": "evidence",
-          "Silenced witnesses": "silenced", "Largest claimed bribe": "claim",
-          "Grain left": "stock", "Grain price": "price"}
-shown = st.selectbox("Show", list(CHARTS))
-st.line_chart({shown: [f[CHARTS[shown]] for f in frames]})
+    st.subheader("Trends")
+    CHARTS = {"Suspicious villagers": "believers", "Testimonies": "evidence",
+              "Silenced witnesses": "silenced", "Largest claimed bribe": "claim",
+              "Grain left": "stock", "Grain price": "price"}
+    shown = st.selectbox("Show", list(CHARTS))
+    st.line_chart({shown: [f[CHARTS[shown]] for f in frames]})
 
-if st.button("Compare 200 towns with these choices"):
-    tally = {}
-    for other in range(200):
-        result = ending(simulate(other, days, notice_day, amount, actions))
-        tally[result] = tally.get(result, 0) + 1
-    st.bar_chart(tally, horizontal=True)
-    st.write(tally)
+    if st.button("Compare 200 towns with these choices"):
+        tally = {}
+        for other in range(200):
+            result = ending(simulate(other, days, notice_day, amount, actions))
+            tally[result] = tally.get(result, 0) + 1
+        st.bar_chart(tally, horizontal=True)
+        st.write(tally)
+with tab_talk:
+    st.subheader("Question a villager (AI)")
+    who = st.selectbox("Villager", NAMES)
+    day = st.slider("On day", 1, days, min(5, days))
+    frame = frames[day - 1]
+    key = f"chat-{actions}-{seed}-{amount}-{notice_day}-{day}-{who}-{list(P.values())}"
+    chat = st.session_state.setdefault(key, [])
+    for message in chat:
+        st.chat_message(message["role"]).write(message["content"])
 
-st.divider()
-st.subheader("Question a villager (AI)")
-who = st.selectbox("Villager", NAMES)
-day = st.slider("On day", 1, days, min(5, days))
-frame = frames[day - 1]
-key = f"chat-{actions}-{seed}-{amount}-{notice_day}-{day}-{who}-{list(P.values())}"
-chat = st.session_state.setdefault(key, [])
-for message in chat:
-    st.chat_message(message["role"]).write(message["content"])
+    question = st.chat_input(f"Ask the {who} something")
+    if question:
+        st.chat_message("user").write(question)
+        used = st.session_state.get("used", 0)
+        if "GROQ_API_KEY" not in st.secrets:
+            st.info("Add GROQ_API_KEY in the app's Secrets to turn this on.")
+        elif used >= 20:
+            st.warning("Question limit reached for this session.")
+        else:
+            import requests
 
-question = st.chat_input(f"Ask the {who} something")
-if question:
-    st.chat_message("user").write(question)
-    used = st.session_state.get("used", 0)
-    if "GROQ_API_KEY" not in st.secrets:
-        st.info("Add GROQ_API_KEY in the app's Secrets to turn this on.")
-    elif used >= 20:
-        st.warning("Question limit reached for this session.")
-    else:
-        import requests
-
-        # Only this villager's own knowledge goes in; the reply never changes the game.
-        system = (
-            f"You are the {who} in a small grain-trading village. It is day {day}. "
-            f"What you know about the guard: {frame['lines'][who]} "
-            "Answer in character, in at most two short sentences. "
-            "Do not invent events, names or amounts. If you don't know, say so."
-        )
-        try:
-            reply = requests.post(
-                "https://api.groq.com/openai/v1/chat/completions",
-                headers={"Authorization": f"Bearer {st.secrets['GROQ_API_KEY']}"},
-                json={
-                    "model": "openai/gpt-oss-20b",
-                    "reasoning_effort": "low",
-                    "max_completion_tokens": 1000,
-                    "messages": [{"role": "system", "content": system}] + chat[-6:]
-                                + [{"role": "user", "content": question}],
-                },
-                timeout=30,
+            # Only this villager's own knowledge goes in; the reply never changes the game.
+            system = (
+                f"You are the {who} in a small grain-trading village. It is day {day}. "
+                f"What you know about the guard: {frame['lines'][who]} "
+                "Answer in character, in at most two short sentences. "
+                "Do not invent events, names or amounts. If you don't know, say so."
             )
-            if reply.status_code == 429:
-                st.warning("The free limit is used up for now. Try again later.")
-            else:
-                reply.raise_for_status()
-                answer = (reply.json()["choices"][0]["message"]["content"] or "").strip()
-                if answer:
-                    chat += [{"role": "user", "content": question},
-                             {"role": "assistant", "content": answer}]
-                    st.session_state["used"] = used + 1
-                    st.chat_message("assistant").write(answer)
+            try:
+                reply = requests.post(
+                    "https://api.groq.com/openai/v1/chat/completions",
+                    headers={"Authorization": f"Bearer {st.secrets['GROQ_API_KEY']}"},
+                    json={
+                        "model": "openai/gpt-oss-20b",
+                        "reasoning_effort": "low",
+                        "max_completion_tokens": 1000,
+                        "messages": [{"role": "system", "content": system}] + chat[-6:]
+                                    + [{"role": "user", "content": question}],
+                    },
+                    timeout=30,
+                )
+                if reply.status_code == 429:
+                    st.warning("The free limit is used up for now. Try again later.")
                 else:
-                    st.warning("No answer came back. Try again.")
-        except requests.RequestException as error:
-            st.error(f"The AI call failed: {error}")
+                    reply.raise_for_status()
+                    answer = (reply.json()["choices"][0]["message"]["content"] or "").strip()
+                    if answer:
+                        chat += [{"role": "user", "content": question},
+                                 {"role": "assistant", "content": answer}]
+                        st.session_state["used"] = used + 1
+                        st.chat_message("assistant").write(answer)
+                    else:
+                        st.warning("No answer came back. Try again.")
+            except requests.RequestException as error:
+                st.error(f"The AI call failed: {error}")
