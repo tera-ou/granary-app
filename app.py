@@ -93,14 +93,46 @@ ACTIONS = ["Protect witnesses", "Reward testimony", "Show evidence to the sergea
            "Demand an audit", "Release grain", "Smear the witnesses", "Pay off the sergeant"]
 
 
+# key: label. Each villager gets their own value from 0 to 1.
+TRAITS = {"gossip": "Talkative", "skeptic": "Skeptical", "embellish": "Exaggerates",
+          "courage": "Brave", "greed": "Greedy", "honesty": "Honest",
+          "stay": "Keeps to their post", "drink": "Likes the tavern"}
+WORDS = {"gossip": ("quiet", "chatty"), "skeptic": ("trusting", "doubtful"),
+         "embellish": ("precise", "tells tall tales"), "courage": ("timid", "brave"),
+         "greed": ("content", "greedy"), "honesty": ("evasive", "honest"),
+         "stay": ("wanders", "stays at work"), "drink": ("stays sober", "loves the tavern")}
+OVERRIDES = {}  # changes the player makes in the People tab
+
+
+def personalities(G, seed):
+    rng, spots = random.Random(seed + 999), PLACES[:P["buildings"]]
+    for i, n in enumerate(NAMES):
+        node = G.nodes[n]
+        for key in ("embellish", "courage", "greed", "honesty", "drink"):
+            node[key] = round(rng.uniform(0.15, 0.85), 2)
+        node["stay"] = round(rng.uniform(0.45, 0.95), 2)
+        node["gossip"], node["skeptic"] = round(node["gossip"], 2), round(node["skeptic"], 2)
+        node["home"] = HOMES.get(n, spots[i % len(spots)])
+        node.update(OVERRIDES.get(n, {}))
+
+
+def describe(node):
+    words = [WORDS[k][node[k] > 0.5] for k in TRAITS if abs(node[k] - 0.5) > 0.18]
+    return ", ".join(words[:4] or ["even-tempered"]) + f". Usually at the {node['home']}."
+
+
 def gossip(G, rng, day):
     spots = PLACES[:P["buildings"]]
-    homes = {n: HOMES.get(n, spots[i % len(spots)]) for i, n in enumerate(NAMES)}
     # most days people are at their post; the sergeant patrols more
     market = day % P["market"] == 0  # market day draws people to the tavern square
-    places = {n: "tavern" if market and rng.random() < 0.6
-              else homes[n] if rng.random() < (0.4 if n == "sergeant" else P["routine"])
-              else rng.choice(spots) for n in NAMES}
+    places = {}
+    for n in NAMES:
+        node = G.nodes[n]
+        stay = node["stay"] * P["routine"] / 0.7 * (0.6 if n == "sergeant" else 1)
+        if market and rng.random() < 0.6 or rng.random() < 0.25 * node["drink"]:
+            places[n] = "tavern"
+        else:
+            places[n] = node["home"] if rng.random() < stay else rng.choice(spots)
     G.graph["places"] = places
     messages = []  # collected first, so a rumor moves at most one hop a day
     for speaker, subject, kind, d in G.edges(keys=True, data=True):
@@ -114,7 +146,7 @@ def gossip(G, rng, day):
             trust = G[listener][speaker]["trust"]["weight"]
             weight = d["weight"] * (1 - 0.4 * G.nodes[listener]["skeptic"]) * (0.7 + 0.3 * trust)
             amount = d["amount"]
-            if rng.random() < P["exaggerate"]:  # mutation: the sum grows in the telling
+            if rng.random() < P["exaggerate"] * 2 * G.nodes[speaker]["embellish"]:  # mutation: the sum grows in the telling
                 amount = round(amount * 1.5)
             hops = d["hops"] + 1
             via = d["via"] + ((speaker, listener, day, hops),)
@@ -146,6 +178,7 @@ class World:
         self.rng = random.Random(seed)
         self.G = build(self.rng)
         self.G.graph["receipts"] = {}
+        personalities(self.G, seed)
         self.bribe, self.day, self.amount = bribe and amount > 0, 0, amount
         self.case, self.opened, self.stock, self.cash = "none", 0, P["stock"], 10 + amount
         self.testimony, self.silenced, self.events = set(), set(), []
@@ -186,19 +219,19 @@ class World:
             places = G.graph["places"]
             free = [w for w in ("clerk", "porter") if w not in self.silenced]
             for w in free:
-                if w not in self.testimony and places[w] == places["sergeant"] and rng.random() < P["testify"] + self.boost:
+                if w not in self.testimony and places[w] == places["sergeant"] and rng.random() < P["testify"] * 2 * G.nodes[w]["honesty"] + self.boost:
                     self.testimony.add(w)
                     self.log(w, "TESTIFY", f"The {w} testifies.")
             targets = [w for w in free if w not in self.testimony]
             if (targets and rng.random() < P["pressure"]
                     and not (self.guarded and rng.random() < P["shield"])):
                 w = rng.choice(targets)
-                if self.cash >= P["cost"] and rng.random() < 0.5:
+                if self.cash >= P["cost"] and rng.random() < G.nodes[w]["greed"]:
                     self.cash -= P["cost"]
                     self.silenced.add(w)
                     G.nodes[w]["gossip"] = 0
                     self.log("guard", "PAY_OFF", f"The guard pays the {w} to stay silent.")
-                elif rng.random() < P["threat"]:
+                elif rng.random() < P["threat"] * 2 * (1 - G.nodes[w]["courage"]):
                     self.silenced.add(w)
                     G.nodes[w]["gossip"] = 0
                     self.log("guard", "THREATEN", f"The guard threatens the {w}, who goes quiet.")
@@ -208,7 +241,7 @@ class World:
             if len(self.testimony) >= P["proof"]:
                 self.case = "arrested"
                 self.log("sergeant", "ARREST", "The guard is arrested.")
-            elif self.cash >= P["cost"] and rng.random() < P["corrupt"]:
+            elif self.cash >= P["cost"] and rng.random() < P["corrupt"] * 2 * G.nodes["sergeant"]["greed"]:
                 self.case = "buried"
                 self.log("guard", "BURY", "The guard pays the sergeant. The case is buried.")
             elif self.day - self.opened >= P["patience"]:
@@ -359,6 +392,8 @@ const slider = document.getElementById("day"), button = document.getElementById(
 slider.max = D.frames.length;
 function speak(n){
   document.getElementById("talk").textContent = `${D.icons[D.names.indexOf(n)]} ${n}: “${D.frames[now].lines[n]}”`;
+  const small = document.createElement("small"); small.style.display = "block"; small.textContent = D.about[n];
+  document.getElementById("talk").appendChild(small);
 }
 const dusk = box(0,0,400,H,"#1b2350",{opacity:0,"pointer-events":"none",rx:16});
 function visit(place){
@@ -484,8 +519,8 @@ button[data-baseweb="tab"]{font-size:1rem;padding:.6rem .7rem}
 </style>""", unsafe_allow_html=True)
 st.title("🏰 The Corrupt Granary")
 st.caption("Bribe a guard, then watch the village decide what to do about it.")
-tab_village, tab_predict, tab_talk, tab_setup, tab_about = st.tabs(
-    ["🏘️ Village", "🔮 Predict", "💬 Talk", "⚙️ Setup", "ℹ️ About"])
+tab_village, tab_people, tab_predict, tab_talk, tab_setup, tab_about = st.tabs(
+    ["🏘️ Village", "🧑 People", "🔮 Predict", "💬 Talk", "⚙️ Setup", "ℹ️ About"])
 with tab_village:
     village_box, act_box = st.container(), st.container(border=True)
 with tab_about:
@@ -541,11 +576,40 @@ with act_box:
     for d, name in moves:
         st.write(f"Day {d}: {name}")
 actions = tuple(moves)
+
+with tab_people:
+    saved = st.session_state.setdefault("traits", {})
+    OVERRIDES.clear()
+    person = st.selectbox("Choose a villager", NAMES, key="person")
+    OVERRIDES.update({n: v for n, v in saved.items() if n != person})
+    natural = World(seed, amount=amount).G.nodes[person]
+    version = st.session_state.setdefault("version", 0)
+    current = {**natural, **saved.get(person, {})}
+    tag = f"{seed}-{person}-{version}"
+    edited = {k: st.slider(label, 0.0, 1.0, float(current[k]), 0.01, key=f"{k}-{tag}")
+              for k, label in TRAITS.items()}
+    spots = PLACES[:P["buildings"]]
+    edited["home"] = st.selectbox("Usual place", spots, index=spots.index(current["home"])
+                                  if current["home"] in spots else 0, key=f"home-{tag}")
+    changes = {k: v for k, v in edited.items() if v != natural[k]}
+    if changes:
+        saved[person] = changes
+    else:
+        saved.pop(person, None)
+    if st.button("Restore everyone"):
+        saved.clear()
+        st.session_state["version"] += 1
+        st.rerun()
+    OVERRIDES.clear()
+    OVERRIDES.update(saved)
+    nodes = World(seed, amount=amount).G.nodes
+    st.info(f"**{person}**: {describe(nodes[person])}")
+    ABOUT = {n: describe(nodes[n]) for n in NAMES}
 frames = simulate(seed, days, notice_day, amount, actions)
 with village_box:
     st.subheader(f"Ending: {ending(frames)}")
     st.caption(f"Grain left in the granary: {frames[-1]['stock']} of {P['stock']} sacks")
-    data = json.dumps({"market": P["market"], "places": PLACES[:P["buildings"]], "names": NAMES, "icons": ICONS + ["🧑"] * len(EXTRA), "frames": frames})
+    data = json.dumps({"about": ABOUT, "market": P["market"], "places": PLACES[:P["buildings"]], "names": NAMES, "icons": ICONS + ["🧑"] * len(EXTRA), "frames": frames})
     st.iframe(PAGE.replace("__DATA__", data), height=240 + int(1.05 * (190 * ((P["buildings"] + 1) // 2) + 20)))
 with tab_predict:
     def forecast(start, actions, runs=100):
@@ -621,7 +685,7 @@ with tab_talk:
     who = st.selectbox("Villager", NAMES)
     day = st.slider("On day", 1, days, min(5, days))
     frame = frames[day - 1]
-    key = f"chat-{actions}-{seed}-{amount}-{notice_day}-{day}-{who}-{list(P.values())}"
+    key = f"chat-{actions}-{seed}-{amount}-{notice_day}-{day}-{who}-{list(P.values())}-{OVERRIDES}"
     chat = st.session_state.setdefault(key, [])
     for message in chat:
         st.chat_message(message["role"]).write(message["content"])
@@ -640,7 +704,8 @@ with tab_talk:
             # Only this villager's own knowledge goes in; the reply never changes the game.
             system = (
                 f"You are the {who} in a small grain-trading village. It is day {day}. "
-                f"What you know about the guard: {frame['lines'][who]} "
+                f"Your personality: {ABOUT[who]} "
+            f"What you know about the guard: {frame['lines'][who]} "
                 "Answer in character, in at most two short sentences. "
                 "Do not invent events, names or amounts. If you don't know, say so."
             )
